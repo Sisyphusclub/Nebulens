@@ -117,7 +117,7 @@ describe('/api/settings/image-api-key', () => {
 
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('PROVIDER_KEY_INVALID');
-    expect(keyService.getProviderCredential(userId)).toBe('sk-existing-1111');
+    expect(keyService.getProviderCredentialForGroup(userId, 'standard')).toBe('sk-existing-1111');
   });
 
   it('saves and removes the 2K/4K key independently', async () => {

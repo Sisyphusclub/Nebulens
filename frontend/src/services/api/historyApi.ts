@@ -7,7 +7,6 @@ import {
   type ImageRecord,
   type ImageResolution,
   type ImageQuality,
-  type ImageCategory,
   type TeamHistoryPage,
   type TeamRecommendation,
   type TextCheckResult,
@@ -38,15 +37,9 @@ export async function fetchHistory(): Promise<ImageRecord[]> {
   return payload.records;
 }
 
-/** Teammates' shared images, newest first; pass the previous page's cursor for the next one. */
-export async function fetchTeamHistory(
-  input: { category?: ImageCategory; cursor?: string } = {},
-): Promise<TeamHistoryPage> {
-  const query = new URLSearchParams();
-  if (input.category !== undefined) query.set('category', input.category);
-  if (input.cursor !== undefined) query.set('cursor', input.cursor);
-  const suffix = query.size > 0 ? `?${query.toString()}` : '';
-  const response = await authedFetch(buildApiUrl(`/api/history/team${suffix}`));
+/** Teammates' shared images, newest first. */
+export async function fetchTeamHistory(): Promise<TeamHistoryPage> {
+  const response = await authedFetch(buildApiUrl('/api/history/team'));
   const payload = await parseJsonResponse(response);
   if (!response.ok) throw buildApiError(response.status, payload);
   if (!isTeamHistoryPage(payload)) {

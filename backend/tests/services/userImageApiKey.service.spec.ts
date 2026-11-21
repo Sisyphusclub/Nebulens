@@ -48,7 +48,7 @@ describe('userImageApiKey service', () => {
     expect(stored?.encryptedKey).toMatch(/^v1\./u);
     expect(stored?.encryptedKey).not.toContain(apiKey);
     expect(service.getStatus(userId)).toEqual({ configured: true, keySuffix: '5678' });
-    expect(service.getProviderCredential(userId)).toBe(apiKey);
+    expect(service.getProviderCredentialForGroup(userId, 'standard')).toBe(apiKey);
 
     service.save(userId, apiKey);
     const replaced = db
@@ -57,7 +57,7 @@ describe('userImageApiKey service', () => {
       .where(eq(userImageApiKeys.userId, userId))
       .get();
     expect(replaced?.encryptedKey).not.toBe(stored?.encryptedKey);
-    expect(service.getProviderCredential(userId)).toBe(apiKey);
+    expect(service.getProviderCredentialForGroup(userId, 'standard')).toBe(apiKey);
   });
 
   it('stores and selects standard and high-resolution credentials independently', () => {
@@ -99,7 +99,7 @@ describe('userImageApiKey service', () => {
       })
       .run();
 
-    expect(() => service.getProviderCredential(secondUserId)).toThrowError(
+    expect(() => service.getProviderCredentialForGroup(secondUserId, 'standard')).toThrowError(
       expect.objectContaining({ code: 'INTERNAL' }),
     );
   });
@@ -109,7 +109,7 @@ describe('userImageApiKey service', () => {
     const removedUserId = createUser();
     service.save(removedUserId, 'sk-remove-me');
     expect(service.remove(removedUserId)).toEqual({ configured: false });
-    expect(service.getProviderCredential(removedUserId)).toBeUndefined();
+    expect(service.getProviderCredentialForGroup(removedUserId, 'standard')).toBeUndefined();
 
     const deletedUserId = createUser();
     service.save(deletedUserId, 'sk-cascade-me');

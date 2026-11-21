@@ -1,10 +1,7 @@
-import { Buffer } from 'node:buffer';
-
-import { and, desc, eq, inArray, lt, or, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 
 import { db } from '../db/drizzle.js';
 import { imageRecords, user } from '../db/schema.js';
-import { AppError } from '../errors/AppError.js';
 import { logger } from '../logger.js';
 import { removeOutputByFilename } from '../storage/localStorage.js';
 import type { AspectRatio, ImageQuality, ImageResolution } from '../types/image.js';
@@ -53,7 +50,6 @@ export type TeamImageRecordDTO = PublicImageRecordDTO & { ownerName: string };
 
 export interface TeamImageRecordPage {
   records: TeamImageRecordDTO[];
-  nextCursor?: string;
 }
 
 export const DEFAULT_PUBLIC_HISTORY_PAGE_SIZE = 24;
@@ -332,39 +328,14 @@ export function listTeamRecordDTOs(ids: readonly string[]): TeamImageRecordDTO[]
     .map(toTeamDTO);
 }
 
-/** Shared images from every teammate, newest first, optionally narrowed to one category. */
-export function listTeamImageRecords(input: {
-  cursor?: string;
-  limit: number;
-  category?: ImageCategory;
-}): TeamImageRecordPage {
-  const cursor = input.cursor === undefined ? undefined : decodePublicCursor(input.cursor);
-  const conditions: Array<SQL | undefined> = [
-    eq(imageRecords.isShared, true),
-    input.category === undefined ? undefined : eq(imageRecords.category, input.category),
-    cursor === undefined
-      ? undefined
-      : or(
-          lt(imageRecords.createdAt, new Date(cursor.createdAt)),
-          and(
-            eq(imageRecords.createdAt, new Date(cursor.createdAt)),
-            lt(imageRecords.id, cursor.id),
-          ),
-        ),
-  ];
+/** Shared images from every teammate, newest first. */
+export function listTeamImageRecords(input: { limit: number }): TeamImageRecordPage {
   const rows = selectTeamRows()
-    .where(and(...conditions))
+    .where(eq(imageRecords.isShared, true))
     .orderBy(desc(imageRecords.createdAt), desc(imageRecords.id))
-    .limit(input.limit + 1)
+    .limit(input.limit)
     .all();
-  const pageRows = rows.slice(0, input.limit);
-  const last = pageRows.at(-1)?.record;
-  return {
-    records: pageRows.map(toTeamDTO),
-    ...(rows.length > input.limit && last !== undefined
-      ? { nextCursor: encodePublicCursor(last.createdAt, last.id) }
-      : {}),
-  };
+  return { records: rows.map(toTeamDTO) };
 }
 
 function toPublicDTO(row: typeof imageRecords.$inferSelect): PublicImageRecordDTO {
@@ -372,33 +343,6 @@ function toPublicDTO(row: typeof imageRecords.$inferSelect): PublicImageRecordDT
   delete dto.referenceId;
   delete dto.referenceIds;
   return dto;
-}
-
-function encodePublicCursor(createdAt: Date, id: string): string {
-  return Buffer.from(JSON.stringify({ createdAt: createdAt.getTime(), id }), 'utf8').toString(
-    'base64url',
-  );
-}
-
-function decodePublicCursor(cursor: string): { createdAt: number; id: string } {
-  try {
-    const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
-    if (typeof parsed !== 'object' || parsed === null) throw new Error('cursor is not an object');
-    const fields = parsed as Record<string, unknown>;
-    if (
-      typeof fields['createdAt'] !== 'number' ||
-      !Number.isSafeInteger(fields['createdAt']) ||
-      fields['createdAt'] < 0 ||
-      fields['createdAt'] > Date.now() + 86_400_000 ||
-      typeof fields['id'] !== 'string' ||
-      fields['id'].length === 0
-    ) {
-      throw new Error('cursor fields are invalid');
-    }
-    return { createdAt: fields['createdAt'], id: fields['id'] };
-  } catch (err) {
-    throw new AppError('BAD_REQUEST', 'Invalid public history cursor', 400, err);
-  }
 }
 
 /** Deletes one record. Returns number of rows deleted (0 if not owned by user). */

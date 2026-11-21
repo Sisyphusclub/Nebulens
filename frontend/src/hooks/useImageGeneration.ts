@@ -26,9 +26,7 @@ import { useAuth } from './useAuth';
 export interface GenerateImageOptions {
   prompt: string;
   model?: string;
-  referenceFile?: File;
   referenceFiles?: File[];
-  referenceId?: string;
   referenceIds?: string[];
   count?: number;
   aspectRatio?: AspectRatio;
@@ -40,8 +38,8 @@ export interface GenerateImageOptions {
   onReferencesUploaded?: (referenceIds: string[]) => void;
 }
 
-function normalizeIds(ids?: string[], id?: string): string[] {
-  return [...new Set((ids ?? (id ? [id] : [])).map((item) => item.trim()).filter(Boolean))];
+function normalizeIds(ids?: string[]): string[] {
+  return [...new Set((ids ?? []).map((item) => item.trim()).filter(Boolean))];
 }
 
 interface AuthRequestContext {
@@ -114,8 +112,6 @@ export function useImageGeneration() {
     authGeneration: number;
   } | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
-  const [lastBatch, setLastBatch] = useState<GeneratedBatchResult | null>(null);
   const [statusMessage, setStatusMessage] = useState('已准备好开始新的生成。');
 
   useLayoutEffect(() => {
@@ -129,28 +125,23 @@ export function useImageGeneration() {
       active.controller.abort();
       setIsLoading(false);
     }
-    setLastBatch(null);
   }, [userId]);
 
   const generate = useCallback(
     async (options: GenerateImageOptions): Promise<GeneratedBatchResult> => {
       const prompt = options.prompt.trim();
       if (!prompt) {
-        const nextError = new Error('请先描述你想生成的图片。');
-        setError(nextError);
-        throw nextError;
+        throw new Error('请先描述你想生成的图片。');
       }
       setIsLoading(true);
-      setError(null);
       setStatusMessage('正在准备请求内容。');
       const controller = new AbortController();
       const requestContext = authContext.current;
       activeRequest.current = { controller, authGeneration: requestContext.generation };
       try {
         assertCurrentAuthContext(requestContext, authContext.current, controller);
-        let referenceIds = normalizeIds(options.referenceIds, options.referenceId);
-        const files =
-          options.referenceFiles ?? (options.referenceFile ? [options.referenceFile] : []);
+        let referenceIds = normalizeIds(options.referenceIds);
+        const files = options.referenceFiles ?? [];
         if (files.length) {
           setStatusMessage(
             files.length > 1 ? `正在上传 ${files.length} 张参考图。` : '正在上传参考图。',
@@ -213,18 +204,15 @@ export function useImageGeneration() {
           generationMode: generated.generationMode,
           entries,
         };
-        setLastBatch(result);
         setStatusMessage('生成结果已写入云端历史。');
         return result;
       } catch (caught) {
         if (controller.signal.aborted) {
           const stopped = new Error('生成已停止。');
-          setError(null);
           setStatusMessage(stopped.message);
           throw stopped;
         }
         const nextError = generationError(caught);
-        setError(nextError);
         setStatusMessage('生成失败。');
         throw nextError;
       } finally {
@@ -239,11 +227,8 @@ export function useImageGeneration() {
 
   return {
     isLoading,
-    error,
-    lastBatch,
     statusMessage,
     generate,
     cancel: () => activeRequest.current?.controller.abort(),
-    clearLastBatch: () => setLastBatch(null),
   };
 }

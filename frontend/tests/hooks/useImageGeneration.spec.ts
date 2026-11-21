@@ -233,7 +233,6 @@ describe('useImageGeneration', () => {
     });
 
     expect(history.addImageRecord).not.toHaveBeenCalled();
-    expect(result.current.lastBatch).toBeNull();
   });
 
   it('uses the regular quota message when high-resolution generation runs out', async () => {

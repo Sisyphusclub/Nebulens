@@ -139,7 +139,7 @@ describe('history record analysis fields', () => {
 });
 
 describe('fetchTeamHistory', () => {
-  it('requests one usage category and page, and keeps each author name', async () => {
+  it('requests teammates’ shared work and keeps each author name', async () => {
     const fetchMock = vi.fn(() =>
       Promise.resolve(
         Response.json({
@@ -162,9 +162,9 @@ describe('fetchTeamHistory', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
     try {
-      const page = await fetchTeamHistory({ category: 'poster', cursor: 'abc' });
+      const page = await fetchTeamHistory();
       expect(String((fetchMock.mock.calls[0] as unknown as [string])[0])).toContain(
-        '/api/history/team?category=poster&cursor=abc',
+        '/api/history/team',
       );
       expect(page).toMatchObject({ nextCursor: 'next', records: [{ ownerName: 'alice' }] });
     } finally {

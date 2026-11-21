@@ -22,7 +22,6 @@ export type UserImageApiKeyGroup = 'standard' | 'high-res';
 
 export interface UserImageApiKeyService {
   getStatus: (userId: string) => UserImageApiKeyStatus;
-  getProviderCredential: (userId: string) => string | undefined;
   getProviderCredentialForGroup: (
     userId: string,
     group: UserImageApiKeyGroup,
@@ -44,10 +43,6 @@ export function createUserImageApiKeyService(
     return row === undefined
       ? { configured: false }
       : statusFromSuffix(row.keySuffix, row.highResKeySuffix);
-  }
-
-  function getProviderCredential(userId: string): string | undefined {
-    return getProviderCredentialForGroup(userId, 'standard');
   }
 
   function getProviderCredentialForGroup(
@@ -123,7 +118,7 @@ export function createUserImageApiKeyService(
     return getStatus(userId);
   }
 
-  return { getStatus, getProviderCredential, getProviderCredentialForGroup, save, remove };
+  return { getStatus, getProviderCredentialForGroup, save, remove };
 }
 
 function selectKeyRow(userId: string):

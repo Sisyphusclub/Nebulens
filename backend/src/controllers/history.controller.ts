@@ -24,18 +24,13 @@ export interface HistoryListResponse {
   nextCursor?: string;
 }
 
-const publicHistoryQuerySchema = z.object({
-  cursor: z.string().min(1).max(512).optional(),
+const teamHistoryQuerySchema = z.object({
   limit: z.coerce
     .number()
     .int()
     .min(1)
     .max(MAX_PUBLIC_HISTORY_PAGE_SIZE)
     .default(DEFAULT_PUBLIC_HISTORY_PAGE_SIZE),
-});
-
-const teamHistoryQuerySchema = publicHistoryQuerySchema.extend({
-  category: z.enum(IMAGE_CATEGORIES).optional(),
 });
 
 const recommendationQuerySchema = z.object({
@@ -149,11 +144,7 @@ export function buildHistoryController(): {
       try {
         requireUser(req);
         const query = parseQuery(teamHistoryQuerySchema, req.query);
-        const page = listTeamImageRecords({
-          limit: query.limit,
-          ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
-          ...(query.category === undefined ? {} : { category: query.category }),
-        });
+        const page = listTeamImageRecords({ limit: query.limit });
         res.status(200).json(page);
       } catch (err) {
         next(err);

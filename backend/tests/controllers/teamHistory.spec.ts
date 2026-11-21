@@ -127,7 +127,7 @@ describe('team sharing on generated records', () => {
 });
 
 describe('GET /api/history/team', () => {
-  it('lists shared images from every user with the owner name, filtered by category', async () => {
+  it('lists shared images from every user with the owner name', async () => {
     const suffix = randomUUID();
     const appA = createApp({
       provider: fakeProvider(),
@@ -157,34 +157,6 @@ describe('GET /api/history/team', () => {
     expect(all.body.records.find((r: { id: string }) => r.id === posterId)).not.toHaveProperty(
       'referenceIds',
     );
-
-    const posters = await request(appB)
-      .get('/api/history/team')
-      .query({ category: 'poster', limit: 50 });
-    expect(posters.body.records.every((r: { category: string }) => r.category === 'poster')).toBe(
-      true,
-    );
-    expect(posters.body.records.map((r: { id: string }) => r.id)).toContain(posterId);
-  });
-
-  it('pages through shared images without repeating any', async () => {
-    const app = createApp({
-      provider: fakeProvider(),
-      authMiddleware: stubAuth(`team-page-${randomUUID()}`),
-    });
-    for (let index = 0; index < 3; index += 1)
-      await generate(app, { prompt: `翻页 ${index}`, category: 'social' });
-
-    const first = await request(app)
-      .get('/api/history/team')
-      .query({ category: 'social', limit: 2 });
-    expect(first.body.records).toHaveLength(2);
-    expect(first.body.nextCursor).toEqual(expect.any(String));
-    const second = await request(app)
-      .get('/api/history/team')
-      .query({ category: 'social', limit: 2, cursor: first.body.nextCursor });
-    const firstIds = first.body.records.map((r: { id: string }) => r.id);
-    expect(second.body.records.some((r: { id: string }) => firstIds.includes(r.id))).toBe(false);
   });
 
   it('requires a signed-in user and validates the query', async () => {
@@ -195,9 +167,7 @@ describe('GET /api/history/team', () => {
       provider: fakeProvider(),
       authMiddleware: stubAuth(`team-q-${randomUUID()}`),
     });
-    expect((await request(app).get('/api/history/team').query({ category: 'nope' })).status).toBe(
-      400,
-    );
+    expect((await request(app).get('/api/history/team').query({ limit: 0 })).status).toBe(400);
   });
 });
 

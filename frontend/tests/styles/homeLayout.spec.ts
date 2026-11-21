@@ -86,7 +86,7 @@ describe('home layout', () => {
     // prompt. A phone keeps the shared three lines, so the rule waits for a composer at
     // least 560px wide.
     expect(baseStyles).toMatch(
-      /@container composer \(min-width: 560px\) \{\s*\.home-hero \.agent-chat-input\.agent-chat-input--modes \.agent-chat-input__textarea \{\s*--prompt-min-lines: 4;\s*--prompt-max-lines: 8;/,
+      /@container composer \(min-width: 560px\) \{\s*\.home-hero \.agent-chat-input\.generation-composer \.agent-chat-input__textarea \{\s*--prompt-min-lines: 4;\s*--prompt-max-lines: 8;/,
     );
     // The earlier hero height lost to the shared composer rule and did nothing.
     expect(baseStyles).not.toContain('min-height: 96px !important;');
@@ -408,7 +408,7 @@ describe('generate composer', () => {
   });
 
   it('scrolls a longer prompt in a window of whole lines, clear of the toolbar', () => {
-    const text = rule('.agent-chat-input.agent-chat-input--modes .agent-chat-input__textarea');
+    const text = rule('.agent-chat-input.generation-composer .agent-chat-input__textarea');
     // The window is a whole number of 24px lines tall, three to six unless a page says otherwise.
     expect(text).toContain('--prompt-line: 24px;');
     expect(text).toContain(

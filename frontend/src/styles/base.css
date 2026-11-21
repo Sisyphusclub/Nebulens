@@ -9685,7 +9685,7 @@ video {
 /* The hero composer is the page's main act: it starts with four lines to write in, one more
    than elsewhere, and grows to eight before it scrolls. A phone keeps the shared three. */
 @container composer (min-width: 560px) {
-  .home-hero .agent-chat-input.agent-chat-input--modes .agent-chat-input__textarea {
+  .home-hero .agent-chat-input.generation-composer .agent-chat-input__textarea {
     --prompt-min-lines: 4;
     --prompt-max-lines: 8;
   }
@@ -10603,12 +10603,13 @@ video {
   }
 }
 
-/* With modes everything in the box starts on one inset and the toolbar is a single row. The
-   doubled class outranks the page composers' earlier paddings and orderings. */
-.agent-chat-input.agent-chat-input--modes {
+/* In the generation composer, on the home and generate pages, everything in the box starts on
+   one inset and the toolbar is a single row, with modes or without. The doubled class
+   outranks the page composers' earlier paddings and orderings. */
+.agent-chat-input.generation-composer {
   container: composer / inline-size;
 }
-.agent-chat-input.agent-chat-input--modes .agent-chat-input__surface {
+.agent-chat-input.generation-composer .agent-chat-input__surface {
   /* Measured inside the surface's own padding. Set here, not on the box: a container query
      cannot restyle its own container. */
   --composer-inset: var(--space-3);
@@ -10616,31 +10617,31 @@ video {
 }
 /* The text is the first thing in the box: it starts at the top, beside the reference images,
    which wrap inside a column of their own instead of pushing it down or off the row. */
-.agent-chat-input.agent-chat-input--modes .agent-chat-input__body {
+.agent-chat-input.generation-composer .agent-chat-input__body {
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
   padding: var(--space-3) var(--composer-inset) 0;
   cursor: text;
 }
-.agent-chat-input.agent-chat-input--modes .agent-chat-input__references {
+.agent-chat-input.generation-composer .agent-chat-input__references {
   /* Five across: five 52px tiles and four 8px gaps. */
   max-width: min(292px, 40%);
   flex: 0 0 auto;
   padding: 0 0 var(--space-3);
   cursor: default;
 }
-.agent-chat-input.agent-chat-input--modes .agent-chat-input__reference-row {
+.agent-chat-input.generation-composer .agent-chat-input__reference-row {
   flex-wrap: wrap;
   overflow: visible;
 }
-.agent-chat-input.agent-chat-input--modes .agent-chat-input__editor {
+.agent-chat-input.generation-composer .agent-chat-input__editor {
   flex: 1 1 0;
 }
 /* The prompt scrolls inside a window a whole number of lines tall: three to six, unless a
    page sets its own. The room above and below it is margin, outside the window. As padding
    it was inside, and a line scrolled past was drawn in it, right up against the toolbar. */
-.agent-chat-input.agent-chat-input--modes .agent-chat-input__textarea {
+.agent-chat-input.generation-composer .agent-chat-input__textarea {
   --prompt-line: 24px;
   min-height: calc(var(--prompt-min-lines, 3) * var(--prompt-line)) !important;
   max-height: calc(var(--prompt-max-lines, 6) * var(--prompt-line)) !important;
@@ -10648,7 +10649,7 @@ video {
   padding: 0 !important;
   caret-color: var(--text-1);
 }
-.agent-chat-input.agent-chat-input--modes
+.agent-chat-input.generation-composer
   .agent-chat-input__editor
   > .agent-chat-input__streaming-placeholder {
   top: 2px;
@@ -10657,21 +10658,26 @@ video {
   line-height: 1.5;
 }
 /* The skill card goes under the text, so picking a skill never moves what is being written. */
-.agent-chat-input.agent-chat-input--modes .landing-skill-card {
+.agent-chat-input.generation-composer .landing-skill-card {
   margin: 0 var(--composer-inset) var(--space-3);
 }
-.agent-chat-input.agent-chat-input--modes .agent-chat-input__toolbar {
+.agent-chat-input.generation-composer .agent-chat-input__toolbar {
   flex-wrap: nowrap;
   gap: var(--space-2);
   min-height: var(--control-height);
   padding: 0 var(--composer-inset);
 }
-.agent-chat-input.agent-chat-input--modes .agent-chat-input__toolbar-group,
-.agent-chat-input.agent-chat-input--modes .agent-chat-input__toolbar-group:first-child {
+.agent-chat-input.generation-composer .agent-chat-input__toolbar-group,
+.agent-chat-input.generation-composer .agent-chat-input__toolbar-group:first-child {
   order: 0;
   flex: 0 0 auto;
 }
-.agent-chat-input.agent-chat-input--modes .agent-chat-input__toolbar-content {
+/* Without modes, as on the generate page, the first group is empty. Hidden, it adds no gap
+   before the settings, which then start on the text's left edge. */
+.agent-chat-input.generation-composer .agent-chat-input__toolbar-group:empty {
+  display: none;
+}
+.agent-chat-input.generation-composer .agent-chat-input__toolbar-content {
   order: 0;
   width: auto;
   min-width: 0;
@@ -10681,30 +10687,30 @@ video {
   border: 0;
   padding: 0;
 }
-.agent-chat-input.agent-chat-input--modes .agent-chat-input__toolbar-group--end {
+.agent-chat-input.generation-composer .agent-chat-input__toolbar-group--end {
   gap: var(--space-3);
   margin-left: auto;
 }
-/* The settings read as two capsules after the modes. The summary says what is set, so the
+/* The settings read as two capsules after the modes, if any. The summary says what is set, so the
    word 自定义 is kept for boxes too narrow to show the summary. */
-.agent-chat-input.agent-chat-input--modes .generation-composer-controls {
+.agent-chat-input.generation-composer .generation-composer-controls {
   width: auto;
   flex-wrap: nowrap;
   gap: var(--space-2);
 }
-.agent-chat-input.agent-chat-input--modes .generation-composer-controls .generation-model-select {
+.agent-chat-input.generation-composer .generation-composer-controls .generation-model-select {
   width: 190px;
   flex: 0 1 190px;
 }
-.agent-chat-input.agent-chat-input--modes .generation-custom-trigger {
+.agent-chat-input.generation-composer .generation-custom-trigger {
   width: auto;
   min-width: 0;
   flex: 0 1 auto;
 }
-.agent-chat-input.agent-chat-input--modes .generation-custom-trigger > span {
+.agent-chat-input.generation-composer .generation-custom-trigger > span {
   display: none;
 }
-.agent-chat-input.agent-chat-input--modes .generation-custom-trigger > small {
+.agent-chat-input.generation-composer .generation-custom-trigger > small {
   display: block;
   color: inherit;
   font-size: 12px;
@@ -10795,8 +10801,8 @@ video {
 }
 
 /* As the box narrows the toolbar gives up the mode icons, then the note, then the single
-   row: the settings move to a row of their own above the modes. A phone keeps it to two rows
-   by showing the library as an icon beside the settings. */
+   row: the settings move to a row of their own above the modes, if any, and the send button.
+   A phone keeps it to two rows by showing the library as an icon beside the settings. */
 @container composer (max-width: 1139px) {
   .agent-chat-input__mode svg {
     display: none;
@@ -10808,54 +10814,54 @@ video {
   }
 }
 @container composer (max-width: 904px) {
-  .agent-chat-input.agent-chat-input--modes .agent-chat-input__toolbar {
+  .agent-chat-input.generation-composer .agent-chat-input__toolbar {
     flex-wrap: wrap;
   }
-  .agent-chat-input.agent-chat-input--modes .agent-chat-input__toolbar-content {
+  .agent-chat-input.generation-composer .agent-chat-input__toolbar-content {
     order: -1;
     flex: 1 0 100%;
   }
 }
 @container composer (max-width: 559px) {
-  .agent-chat-input.agent-chat-input--modes .agent-chat-input__surface {
+  .agent-chat-input.generation-composer .agent-chat-input__surface {
     --composer-inset: var(--space-2);
   }
   /* Beside a narrow column images would squeeze the words: once there are any they go
      under the text, in a row that scrolls sideways. */
-  .agent-chat-input.agent-chat-input--modes .agent-chat-input__body {
+  .agent-chat-input.generation-composer .agent-chat-input__body {
     flex-wrap: wrap;
   }
-  .agent-chat-input.agent-chat-input--modes .agent-chat-input__references--filled {
+  .agent-chat-input.generation-composer .agent-chat-input__references--filled {
     order: 1;
     max-width: none;
     flex: 1 0 100%;
   }
-  .agent-chat-input.agent-chat-input--modes
+  .agent-chat-input.generation-composer
     .agent-chat-input__references--filled
     .agent-chat-input__reference-row {
     flex-wrap: nowrap;
     overflow-x: auto;
   }
-  .agent-chat-input.agent-chat-input--modes .agent-chat-input__toolbar-content {
+  .agent-chat-input.generation-composer .agent-chat-input__toolbar-content {
     flex: 1 1 calc(100% - var(--control-height) - var(--space-2));
   }
-  .agent-chat-input.agent-chat-input--modes .generation-composer-controls {
+  .agent-chat-input.generation-composer .generation-composer-controls {
     width: 100%;
   }
-  .agent-chat-input.agent-chat-input--modes .generation-composer-controls .generation-model-select,
-  .agent-chat-input.agent-chat-input--modes .generation-custom-trigger {
+  .agent-chat-input.generation-composer .generation-composer-controls .generation-model-select,
+  .agent-chat-input.generation-composer .generation-custom-trigger {
     width: auto;
     min-width: 0;
     flex: 1 1 0;
   }
-  .agent-chat-input.agent-chat-input--modes .generation-custom-trigger > span {
+  .agent-chat-input.generation-composer .generation-custom-trigger > span {
     display: inline;
   }
-  .agent-chat-input.agent-chat-input--modes .generation-custom-trigger > small {
+  .agent-chat-input.generation-composer .generation-custom-trigger > small {
     display: none;
   }
   /* An icon on its own takes the capsule of the two settings beside it. */
-  .agent-chat-input.agent-chat-input--modes .agent-chat-input__library-trigger {
+  .agent-chat-input.generation-composer .agent-chat-input__library-trigger {
     order: -1;
     width: var(--control-height);
     justify-content: center;

@@ -75,7 +75,7 @@ describe('what the AI says and does', () => {
     // The example the composer writes out, and where the writer types.
     '.agent-chat-input__streaming-placeholder-text',
     '.agent-chat-input__streaming-placeholder-caret',
-    '.agent-chat-input.agent-chat-input--modes .agent-chat-input__textarea',
+    '.agent-chat-input.generation-composer .agent-chat-input__textarea',
     '.home-quick-composer .home-quick-composer__input',
     // Work in progress and work done on the generate page.
     '.generation-history-panel__eyebrow',

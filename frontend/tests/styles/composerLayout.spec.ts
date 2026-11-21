@@ -4,7 +4,8 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const baseStyles = readFileSync(resolve(process.cwd(), 'src/styles/base.css'), 'utf8');
-const MODES = '.agent-chat-input.agent-chat-input--modes';
+/** The composer on the home and generate pages, with modes or without. */
+const COMPOSER = '.agent-chat-input.generation-composer';
 /** The composer as both pages show it, inside the glass frame. */
 const GLASS = '.liquid-glass-frame > .agent-chat-input.generation-composer';
 
@@ -22,28 +23,28 @@ function tier(maxWidth: number): string {
   return start === -1 ? '' : flat.slice(start, flat.indexOf('} }', start));
 }
 
-describe('composer with modes', () => {
+describe('generation composer', () => {
   it('starts the reference images, the text beside them and the toolbar on one left edge', () => {
-    expect(rule(`${MODES} .agent-chat-input__surface`)).toContain(
+    expect(rule(`${COMPOSER} .agent-chat-input__surface`)).toContain(
       '--composer-inset: var(--space-3);',
     );
-    expect(rule(`${MODES} .agent-chat-input__body`)).toContain(
+    expect(rule(`${COMPOSER} .agent-chat-input__body`)).toContain(
       'padding: var(--space-3) var(--composer-inset) 0;',
     );
-    expect(rule(`${MODES} .agent-chat-input__toolbar`)).toContain(
+    expect(rule(`${COMPOSER} .agent-chat-input__toolbar`)).toContain(
       'padding: 0 var(--composer-inset);',
     );
     // Inside the row neither column adds an inset of its own.
-    expect(rule(`${MODES} .agent-chat-input__references`)).toContain(
+    expect(rule(`${COMPOSER} .agent-chat-input__references`)).toContain(
       'padding: 0 0 var(--space-3);',
     );
     // The room above and below the text is margin, outside the window it scrolls in.
-    const text = rule(`${MODES} .agent-chat-input__textarea`);
+    const text = rule(`${COMPOSER} .agent-chat-input__textarea`);
     expect(text).toContain('margin: 2px 0 var(--space-3);');
     expect(text).toContain('padding: 0 !important;');
     // The streaming example starts exactly where typed text does.
     const example = rule(
-      `${MODES} .agent-chat-input__editor > .agent-chat-input__streaming-placeholder`,
+      `${COMPOSER} .agent-chat-input__editor > .agent-chat-input__streaming-placeholder`,
     );
     expect(example).toContain('top: 2px;');
     expect(example).toContain('left: 0;');
@@ -51,19 +52,19 @@ describe('composer with modes', () => {
   });
 
   it('sets the text at the top of the box, beside the reference images', () => {
-    const body = rule(`${MODES} .agent-chat-input__body`);
+    const body = rule(`${COMPOSER} .agent-chat-input__body`);
     expect(body).toContain('display: flex;');
     expect(body).toContain('align-items: flex-start;');
-    expect(rule(`${MODES} .agent-chat-input__editor`)).toContain('flex: 1 1 0;');
+    expect(rule(`${COMPOSER} .agent-chat-input__editor`)).toContain('flex: 1 1 0;');
     // Many images wrap inside their own column instead of pushing the text off the row.
-    const strip = rule(`${MODES} .agent-chat-input__references`);
+    const strip = rule(`${COMPOSER} .agent-chat-input__references`);
     expect(strip).toContain('max-width: min(292px, 40%);');
     expect(strip).toContain('flex: 0 0 auto;');
-    expect(rule(`${MODES} .agent-chat-input__reference-row`)).toContain('flex-wrap: wrap;');
+    expect(rule(`${COMPOSER} .agent-chat-input__reference-row`)).toContain('flex-wrap: wrap;');
   });
 
   it('answers the pointer: a text cursor, a brighter edge, then a clear light edge and a caret', () => {
-    expect(rule(`${MODES} .agent-chat-input__body`)).toContain('cursor: text;');
+    expect(rule(`${COMPOSER} .agent-chat-input__body`)).toContain('cursor: text;');
     expect(rule(`${GLASS}:hover`)).toContain('0 0 0 1px var(--line-3)');
     const focused = rule(`${GLASS}.agent-chat-input--focused`);
     // The focused edge is light, not coloured: a blue frame round the whole box was too loud.
@@ -74,24 +75,34 @@ describe('composer with modes', () => {
     for (const state of [GLASS, `${GLASS}:hover`, `${GLASS}.agent-chat-input--focused`]) {
       expect(rule(state)).toContain('var(--composer-glass)');
     }
-    expect(rule(`${MODES} .agent-chat-input__textarea`)).toContain('caret-color: var(--text-1);');
+    expect(rule(`${COMPOSER} .agent-chat-input__textarea`)).toContain(
+      'caret-color: var(--text-1);',
+    );
     // The home page used to hide the caret of an empty box.
     expect(flat).not.toContain('caret-color: transparent');
   });
 
   it('keeps the modes, the settings, the skill library and the send button on a single row', () => {
-    expect(rule(`${MODES} .agent-chat-input__toolbar`)).toContain('flex-wrap: nowrap;');
-    const settings = rule(`${MODES} .agent-chat-input__toolbar-content`);
+    expect(rule(`${COMPOSER} .agent-chat-input__toolbar`)).toContain('flex-wrap: nowrap;');
+    const settings = rule(`${COMPOSER} .agent-chat-input__toolbar-content`);
     expect(settings).toContain('order: 0;');
     expect(settings).toContain('flex: 0 1 auto;');
     // The note and the send button stay together at the right end.
-    expect(rule(`${MODES} .agent-chat-input__toolbar-group--end`)).toContain('margin-left: auto;');
+    expect(rule(`${COMPOSER} .agent-chat-input__toolbar-group--end`)).toContain(
+      'margin-left: auto;',
+    );
     // Every control on the row is one height.
     expect(rule('.agent-chat-input__library-trigger')).toContain('height: var(--control-height);');
   });
 
+  it('hangs the layout on the composer both pages share, not on having modes', () => {
+    // The generate page has no modes; its settings still start on the text's left edge.
+    expect(flat).not.toContain('agent-chat-input--modes');
+    expect(rule(`${COMPOSER} .agent-chat-input__toolbar-group:empty`)).toContain('display: none;');
+  });
+
   it('gives up the mode icons, then the note, then the single row as the box narrows', () => {
-    expect(rule(MODES)).toContain('container: composer / inline-size;');
+    expect(rule(COMPOSER)).toContain('container: composer / inline-size;');
     expect(tier(1139)).toMatch(/\.agent-chat-input__mode svg \{\s*display: none;/);
     expect(tier(1019)).toMatch(/\.agent-chat-input__submit-note \{\s*display: none;/);
     const twoRows = tier(904);

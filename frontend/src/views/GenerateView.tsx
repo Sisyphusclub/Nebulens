@@ -20,10 +20,7 @@ import type { AgentChatAttachment } from '@/components/premium/agent-chat-input/
 import { Button } from '@/components/ui/button';
 import { IconTooltip } from '@/components/ui/icon-tooltip';
 import {
-  AGENT_PLACEHOLDER,
-  COMPOSER_MODES,
   COMPOSER_SKILLS,
-  type ComposerModeId,
   findLandingSkill,
   LIBRARY_SKILLS,
   skillInPrompt,
@@ -72,7 +69,6 @@ import { downloadUrl } from '@/utils/download';
 import { buildTextFixPrompt, isTextFixPrompt } from '@/utils/textCheck';
 import type { FeedItem } from '@/utils/generationFeed';
 import { readInitialReferenceFiles, requestsAutoGeneration } from '@/utils/generationRouteState';
-import { agentRequestState } from '@/utils/agentRequest';
 import { readSkillRun } from '@/utils/skillRun';
 import { useReleaseJumpTarget, useViewedBatchId } from '@/hooks/useViewedBatchId';
 import {
@@ -531,7 +527,6 @@ export function GenerateView() {
   // Leaving now would lose the images still being made.
   useLeaveWarning(generation.isLoading || skillRun.isRunning);
 
-  const [mode, setMode] = useState<ComposerModeId>('image');
   const composerSkills = useComposerSkills({
     prompt,
     setPrompt,
@@ -548,37 +543,10 @@ export function GenerateView() {
     },
   });
   const { activeSkill } = composerSkills;
-  const agentMode = mode === 'agent' && activeSkill === undefined;
-  const changeMode = (next: string): void => {
-    if (next === 'agent' || next === 'image') setMode(next);
-  };
   const submitFromComposer = (text: string): void => {
     const skill = skillInPrompt(text);
     if (skill !== undefined) {
       void composerSkills.runSkill(skill, withoutSkills(text), attachments);
-      return;
-    }
-    if (mode === 'agent' && text.trim() !== '') {
-      // Agent mode carries on in the Agent's workspace, in this session.
-      if (!isAuthenticated) {
-        openAuthModal();
-        return;
-      }
-      const search =
-        activeSessionId !== null && sessions.some((session) => session.id === activeSessionId)
-          ? `?${new URLSearchParams({ session: activeSessionId }).toString()}`
-          : '';
-      setPrompt('');
-      upload.clear();
-      void navigate(`/agent${search}`, {
-        state: agentRequestState(
-          text.trim(),
-          attachments.flatMap((attachment) =>
-            attachment.file === undefined ? [] : [attachment.file],
-          ),
-          { model, resolution, quality },
-        ),
-      });
       return;
     }
     submitCurrent(text);
@@ -856,19 +824,15 @@ export function GenerateView() {
                 />
               )
             }
-            placeholder={agentMode ? AGENT_PLACEHOLDER : '描述你想生成的画面…'}
+            placeholder="描述你想生成的画面…"
             ariaLabel="图像提示词"
             submitLabel={
-              activeSkill !== undefined
-                ? `用「${activeSkill.label}」开始生成`
-                : agentMode
-                  ? '交给 Agent 开始创作'
-                  : '生成图片'
+              activeSkill !== undefined ? `用「${activeSkill.label}」开始生成` : '生成图片'
             }
             submitContent={
               composerSkills.planning ? (
                 <LoaderCircle aria-hidden="true" className="spin" />
-              ) : agentMode ? undefined : (
+              ) : (
                 <GenerationSubmitCost
                   count={composerSkills.activeForm?.outputs.length ?? count}
                   model={model}
@@ -892,9 +856,7 @@ export function GenerateView() {
                   {generation.isLoading ? generation.statusMessage : '准备生成'}
                 </span>
                 {/* One thing at a time, so the toolbar keeps its width while a run is on. */}
-                {generation.isLoading ? null : agentMode ? (
-                  <span>按实际用量计费</span>
-                ) : (
+                {generation.isLoading ? null : (
                   <span
                     className="studio-toolbar-quota"
                     aria-label={activeImageApiKeyConfigured ? '当前使用个人 API Key' : '积分'}
@@ -924,9 +886,6 @@ export function GenerateView() {
             attachmentLimit={MAX_REFERENCE_IMAGES}
             onAttachmentsChange={handleAttachments}
             acceptedFileTypes="image/png,image/jpeg,image/webp"
-            modes={COMPOSER_MODES}
-            mode={mode}
-            onModeChange={changeMode}
             librarySkills={LIBRARY_SKILLS}
             onLibrarySkillSelect={(skillId) => {
               const skill = findLandingSkill(skillId);
@@ -942,7 +901,7 @@ export function GenerateView() {
                 quality={quality}
                 isPrivate={isPrivate}
                 disabled={generation.isLoading}
-                planned={mode === 'agent' || activeSkill !== undefined}
+                planned={activeSkill !== undefined}
                 customPanelSide="top"
                 onModelChange={setModel}
                 onAspectChange={setAspect}

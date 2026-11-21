@@ -124,8 +124,8 @@ export function LandingView() {
   // The generate page reads the same remembered choice, so it needs no place in the address.
   const [isPrivate, setIsPrivate] = usePrivateGeneration();
   const [imageApiKeySettingsOpen, setImageApiKeySettingsOpen] = useState(false);
-  // The Agent is the main way in, so the home composer starts there. The generate page keeps
-  // single pictures first.
+  // The Agent is the main way in, so the home composer starts there. The generate page makes
+  // single pictures only.
   const [mode, setMode] = useState<ComposerModeId>('agent');
   const composerSkills = useComposerSkills({
     prompt,

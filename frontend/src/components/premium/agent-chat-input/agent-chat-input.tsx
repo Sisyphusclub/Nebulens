@@ -709,7 +709,6 @@ export function AgentChatInput({
         status === 'error' && 'agent-chat-input--error',
         isDraggingFiles && 'agent-chat-input--dragging',
         editorFocused && 'agent-chat-input--focused',
-        modes.length > 0 && 'agent-chat-input--modes',
         className,
         classNames?.root,
       )}

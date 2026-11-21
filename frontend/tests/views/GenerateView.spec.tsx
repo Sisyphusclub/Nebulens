@@ -2420,45 +2420,34 @@ it('keeps an unsent prompt through a remount and forgets it once it is generated
   expect(screen.getByRole('textbox', { name: '图像提示词' })).toHaveTextContent('');
 });
 
-it('hands an Agent mode request to the Agent canvas, in the session being viewed', async () => {
-  const session = createGenerationSession('晨雾');
+it('makes single pictures only: no modes to switch, and a prompt stays on this page', async () => {
   const user = userEvent.setup();
-  const seen: { current: { pathname: string; search: string; state: unknown } | null } = {
-    current: null,
-  };
-  function AgentProbe() {
-    const location = useLocation();
-    seen.current = { pathname: location.pathname, search: location.search, state: location.state };
+  const seen: { pathname: string | null } = { pathname: null };
+  function PathProbe() {
+    seen.pathname = useLocation().pathname;
     return null;
   }
   render(
-    <MemoryRouter initialEntries={[`/generate?session=${session.id}`]}>
+    <MemoryRouter initialEntries={['/generate']}>
       <ToastProvider>
-        <AgentProbe />
+        <PathProbe />
         <GenerateView />
       </ToastProvider>
     </MemoryRouter>,
   );
 
-  await user.click(screen.getByRole('button', { name: 'Agent 模式' }));
-  await user.click(screen.getByRole('button', { name: '选择模型' }));
-  await user.click(screen.getByRole('menuitemradio', { name: 'gpt-image-2.5-sunburst' }));
+  // The Agent plans whole sets on its own canvas, which the sidebar opens.
+  expect(screen.queryByRole('group', { name: '创作模式' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Agent 模式' })).not.toBeInTheDocument();
   await user.type(screen.getByRole('textbox', { name: '图像提示词' }), '晨雾里的灯塔');
-  await user.click(screen.getByRole('button', { name: '交给 Agent 开始创作' }));
+  await user.click(screen.getByRole('button', { name: '生成图片' }));
 
-  await waitFor(() => expect(seen.current?.pathname).toBe('/agent'));
-  expect(seen.current?.search).toBe(`?session=${session.id}`);
-  // The settings go along, so the canvas plans and prices with them.
-  expect(seen.current?.state).toEqual({
-    agentRequest: {
-      brief: '晨雾里的灯塔',
-      files: [],
-      settings: { model: 'gpt-image-2.5-sunburst', resolution: 'standard', quality: 'medium' },
-    },
-  });
-  // The canvas reads and plans the request; nothing is planned or made here.
-  expect(skillsApiMocks.selectSkillForBrief).not.toHaveBeenCalled();
-  expect(generation.generate).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(generation.generate).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: '晨雾里的灯塔' }),
+    ),
+  );
+  expect(seen.pathname).toBe('/generate');
 });
 
 it('makes images only their maker can see once that is chosen', async () => {
@@ -2488,8 +2477,7 @@ it('makes images only their maker can see once that is chosen', async () => {
   );
 });
 
-it('keeps the quota beside the send button, with the billing note in its place in Agent mode', async () => {
-  const user = userEvent.setup();
+it('keeps the quota beside the send button', () => {
   const { container } = render(
     <MemoryRouter initialEntries={['/generate']}>
       <ToastProvider>
@@ -2500,13 +2488,6 @@ it('keeps the quota beside the send button, with the billing note in its place i
 
   expect(screen.getByLabelText('积分').closest('.agent-chat-input__submit-note')).not.toBeNull();
   expect(container.querySelector('.generation-controls-tail')).toBeNull();
-
-  await user.click(screen.getByRole('button', { name: 'Agent 模式' }));
-
-  expect(screen.queryByLabelText('积分')).not.toBeInTheDocument();
-  expect(container.querySelector('.agent-chat-input__submit-note')).toHaveTextContent(
-    '按实际用量计费',
-  );
 });
 
 it('shows only the progress beside the send button while a generation runs', () => {

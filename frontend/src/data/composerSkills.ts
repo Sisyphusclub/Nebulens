@@ -32,7 +32,7 @@ export const LIBRARY_SKILLS: AgentChatLibrarySkill[] = LANDING_SKILLS.map((skill
 
 export type ComposerModeId = 'agent' | 'image';
 
-/** The composer's modes: the Agent plans a whole set, image mode makes single pictures. Only
+/** The home composer's modes: the Agent plans a whole set, image mode makes single pictures. Only
  * what ships is listed; the product makes no video, so nothing hints that it does. */
 export const COMPOSER_MODES: AgentChatMode[] = [
   { id: 'agent', label: 'Agent 模式', icon: icon(Bot) },

@@ -386,7 +386,6 @@ describe('AgentChatInput composer box', () => {
         modes={[
           { id: 'agent', label: 'Agent 模式' },
           { id: 'image', label: '图片生成' },
-          { id: 'video', label: '视频生成', badge: '即将上线' },
         ]}
         mode="image"
         onModeChange={onModeChange}
@@ -394,11 +393,10 @@ describe('AgentChatInput composer box', () => {
     );
 
     expect(getByRole('button', { name: '图片生成' })).toHaveAttribute('aria-pressed', 'true');
-    expect(getByRole('button', { name: 'Agent 模式' })).toHaveAttribute('aria-pressed', 'false');
-    const video = getByRole('button', { name: /视频生成/ });
-    expect(video).toHaveTextContent('即将上线');
-    fireEvent.click(video);
-    expect(onModeChange).toHaveBeenCalledWith('video');
+    const agent = getByRole('button', { name: 'Agent 模式' });
+    expect(agent).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(agent);
+    expect(onModeChange).toHaveBeenCalledWith('agent');
   });
 
   it('names the current mode on the box and each mode on its button, for the AI colour', () => {

@@ -105,7 +105,8 @@ describe('composer with modes', () => {
     const phone = tier(559);
     expect(phone).toContain('--composer-inset: var(--space-2);');
     expect(phone).toMatch(/\.agent-chat-input__library-trigger span \{\s*display: none;/);
-    expect(phone).toMatch(/\.agent-chat-input__mode-badge \{\s*display: none;/);
+    // The 即将上线 tag went with the video mode it marked.
+    expect(flat).not.toContain('agent-chat-input__mode-badge');
     // Beside a narrow column images would squeeze the words, so they go under the text.
     expect(phone).toMatch(/\.agent-chat-input__body \{\s*flex-wrap: wrap;/);
     expect(phone).toMatch(

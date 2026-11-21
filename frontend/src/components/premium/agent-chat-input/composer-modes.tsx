@@ -41,9 +41,6 @@ export function ComposerModeSwitch({
           >
             {mode.icon}
             <span>{mode.label}</span>
-            {mode.badge ? (
-              <small className="agent-chat-input__mode-badge">{mode.badge}</small>
-            ) : null}
           </motion.button>
         );
       })}

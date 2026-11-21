@@ -21,8 +21,6 @@ export type AgentChatMode = {
   id: string;
   label: string;
   icon?: ReactNode;
-  /** A short tag after the label, such as "即将上线" on a mode that is not open yet. */
-  badge?: string;
 };
 
 /** A skill listed in the composer's skill library. */

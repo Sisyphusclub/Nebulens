@@ -10746,15 +10746,6 @@ video {
   width: 16px;
   height: 16px;
 }
-.agent-chat-input__mode-badge {
-  border-radius: var(--radius-xs);
-  background: var(--fill-2);
-  color: var(--text-4);
-  padding: 0 var(--space-1-5);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 16px;
-}
 .agent-chat-input__library-trigger {
   display: inline-flex;
   height: var(--control-height);
@@ -10805,7 +10796,7 @@ video {
 
 /* As the box narrows the toolbar gives up the mode icons, then the note, then the single
    row: the settings move to a row of their own above the modes. A phone keeps it to two rows
-   by showing the library as an icon beside the settings and dropping the 即将上线 tag. */
+   by showing the library as an icon beside the settings. */
 @container composer (max-width: 1139px) {
   .agent-chat-input__mode svg {
     display: none;
@@ -10878,9 +10869,6 @@ video {
   .agent-chat-input__mode {
     padding: 0 var(--space-2);
     font-size: 12px;
-  }
-  .agent-chat-input__mode-badge {
-    display: none;
   }
 }
 

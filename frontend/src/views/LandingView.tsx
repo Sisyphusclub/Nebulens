@@ -30,7 +30,6 @@ import {
   findLandingSkill,
   LIBRARY_SKILLS,
   skillInPrompt,
-  VIDEO_COMING_SOON,
   withoutSkills,
 } from '@/data/composerSkills';
 import { IMAGE_PROMPT_EXAMPLES } from '@/data/imagePromptExamples';
@@ -203,10 +202,6 @@ export function LandingView() {
     if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'smooth' });
   };
   const changeMode = (next: string): void => {
-    if (next === 'video') {
-      notify(VIDEO_COMING_SOON);
-      return;
-    }
     if (next === 'agent' || next === 'image') setMode(next);
   };
   /** A teammate's reference images stay theirs, so only the prompt and framing carry over. */

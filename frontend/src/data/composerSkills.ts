@@ -1,4 +1,4 @@
-import { Bot, Image as ImageIcon, Video, type LucideIcon } from 'lucide-react';
+import { Bot, Image as ImageIcon, type LucideIcon } from 'lucide-react';
 import { createElement } from 'react';
 
 import type {
@@ -30,16 +30,14 @@ export const LIBRARY_SKILLS: AgentChatLibrarySkill[] = LANDING_SKILLS.map((skill
   image: skill.image,
 }));
 
-export type ComposerModeId = 'agent' | 'image' | 'video';
+export type ComposerModeId = 'agent' | 'image';
 
-/** The composer's modes. Video is listed ahead of its model, so it only says it is coming. */
+/** The composer's modes: the Agent plans a whole set, image mode makes single pictures. Only
+ * what ships is listed; the product makes no video, so nothing hints that it does. */
 export const COMPOSER_MODES: AgentChatMode[] = [
   { id: 'agent', label: 'Agent 模式', icon: icon(Bot) },
   { id: 'image', label: '图片生成', icon: icon(ImageIcon) },
-  { id: 'video', label: '视频生成', icon: icon(Video), badge: '即将上线' },
 ];
-
-export const VIDEO_COMING_SOON = '视频生成即将上线，现在可以先用 Agent 模式或图片生成。';
 
 export const AGENT_PLACEHOLDER = '说说要做什么物料，Agent 规划好画面，一次出一整套…';
 

@@ -727,17 +727,17 @@ describe('React application routes', () => {
     expect(container.querySelector('.generation-controls-tail')).toBeNull();
   });
 
-  it('says video is on its way and keeps the current mode', async () => {
-    const user = userEvent.setup();
+  it('offers only the modes that ship: the Agent and single pictures', async () => {
     renderRoute('/');
 
-    await user.click(await screen.findByRole('button', { name: /视频生成/ }));
-
-    expect(await screen.findByText(/视频生成即将上线/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Agent 模式' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    const modes = await screen.findByRole('group', { name: '创作模式' });
+    // Video used to be listed as coming soon; the product makes no video, so nothing hints it.
+    expect(
+      within(modes)
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['Agent 模式', '图片生成']);
+    expect(screen.queryByRole('button', { name: /视频生成/u })).not.toBeInTheDocument();
   });
 
   it('starts skill mode from the skill library', async () => {

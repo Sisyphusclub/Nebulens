@@ -27,7 +27,6 @@ import {
   findLandingSkill,
   LIBRARY_SKILLS,
   skillInPrompt,
-  VIDEO_COMING_SOON,
   withoutSkills,
 } from '@/data/composerSkills';
 import { useAuth } from '@/hooks/useAuth';
@@ -551,10 +550,6 @@ export function GenerateView() {
   const { activeSkill } = composerSkills;
   const agentMode = mode === 'agent' && activeSkill === undefined;
   const changeMode = (next: string): void => {
-    if (next === 'video') {
-      notify(VIDEO_COMING_SOON);
-      return;
-    }
     if (next === 'agent' || next === 'image') setMode(next);
   };
   const submitFromComposer = (text: string): void => {

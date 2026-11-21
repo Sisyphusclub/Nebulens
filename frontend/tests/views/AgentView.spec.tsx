@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import type * as ImagesApi from '@/services/api/imagesApi';
@@ -165,11 +165,22 @@ function Probe() {
 
 type Entry = string | { pathname: string; search?: string; state?: unknown };
 
-function renderAgent(entry: Entry = '/agent') {
+/** A project listed in the sidebar, whose link opens it while the page stays on screen. */
+interface SidebarProject {
+  id: string;
+  title: string;
+}
+
+function renderAgent(entry: Entry = '/agent', sidebar: readonly SidebarProject[] = []) {
   const tree = () => (
     <MemoryRouter initialEntries={[entry]}>
       <ToastProvider>
         <Probe />
+        {sidebar.map((project) => (
+          <Link key={project.id} to={`/agent?session=${project.id}`}>
+            {project.title}
+          </Link>
+        ))}
         <Routes>
           <Route path="/agent" element={<AgentView />} />
         </Routes>
@@ -197,6 +208,17 @@ async function pickSkill(user: ReturnType<typeof userEvent.setup>, label: string
   await user.click(screen.getByRole('button', { name: '技能库' }));
   await user.click(await screen.findByRole('menuitem', { name: new RegExp(label) }));
   return screen.findByRole('group', { name: `技能：${label}` });
+}
+
+/** Picks a picture on the canvas; the next request goes with it as its reference. */
+async function pickOnCanvas(name: string) {
+  const picture = await screen.findByRole('button', { name });
+  fireEvent.pointerDown(picture, { button: 0, clientX: 5, clientY: 5 });
+  fireEvent.pointerUp(screen.getByRole('region', { name: '画布' }), {
+    button: 0,
+    clientX: 5,
+    clientY: 5,
+  });
 }
 
 function historyBatch(
@@ -636,6 +658,149 @@ it('keeps a skill stopped while it was planned out of the composer, though it th
   expect(editor).not.toHaveTextContent('山川绿茶');
   expect(screen.queryByRole('group', { name: '技能：电商主图' })).not.toBeInTheDocument();
   expect(screen.queryByText('无法连接到服务器，请检查网络或稍后重试。')).not.toBeInTheDocument();
+});
+
+it('keeps a skill that fails after another project was opened out of that project', async () => {
+  const user = userEvent.setup();
+  skills.fetchSkillForms.mockResolvedValue([ECOMMERCE_FORM]);
+  let rejectPlan!: (error: Error) => void;
+  skills.planSkill.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      rejectPlan = reject;
+    }),
+  );
+  const tea = createGenerationSession('山川茶事');
+  const city = createGenerationSession('雨夜');
+  const photo = new File(['photo'], 'tea.png', { type: 'image/png' });
+  const { container } = renderAgent(`/agent?session=${tea.id}`, [tea, city]);
+  const editor = screen.getByRole('textbox', { name: 'Agent 提示词' });
+  await pickSkill(user, '电商主图');
+  await user.upload(container.querySelector<HTMLInputElement>('input[type="file"]')!, photo);
+  await typeAtEnd(user, '山川绿茶');
+  await user.click(screen.getByRole('button', { name: '用「电商主图」开始规划' }));
+  await screen.findByRole('button', { name: '停止生成' });
+
+  // Another project is opened from the sidebar while the skill is still being planned.
+  await user.click(screen.getByRole('link', { name: '雨夜' }));
+  expect(await screen.findByRole('heading', { name: '雨夜' })).toBeInTheDocument();
+  await act(async () => {
+    rejectPlan(new Error('无法连接到服务器，请检查网络或稍后重试。'));
+    await Promise.resolve();
+  });
+
+  // The request belongs to the project it was sent from, not to this one's composer.
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: '停止生成' })).not.toBeInTheDocument(),
+  );
+  expect(editor).not.toHaveTextContent('山川绿茶');
+  expect(screen.queryByRole('group', { name: '技能：电商主图' })).not.toBeInTheDocument();
+  expect(screen.queryByText('参考图 1/14')).not.toBeInTheDocument();
+  // Back there, it tells why it failed and can be sent again.
+  await user.click(screen.getByRole('link', { name: '山川茶事' }));
+  expect(await screen.findByText('无法连接到服务器，请检查网络或稍后重试。')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '重新发送' })).toBeInTheDocument();
+});
+
+it('puts a skill back into the composer when a picture picked on the canvas cannot be read', async () => {
+  const user = userEvent.setup();
+  skills.fetchSkillForms.mockResolvedValue([ECOMMERCE_FORM]);
+  skills.planSkill.mockResolvedValueOnce({
+    title: '电商主图 · 山川绿茶',
+    outputs: [{ id: 'main', label: '主图', aspect: '1:1', prompt: '山川绿茶主图' }],
+  });
+  images.fetchOutputBlob.mockRejectedValueOnce(new Error('网络中断'));
+  const session = createGenerationSession('山川茶事');
+  attachGenerationBatch(session.id, 'old-batch', '旧图');
+  historyMocks.batches = [historyBatch('old-batch', 'old.png', '旧图')];
+  renderAgent(`/agent?session=${session.id}`);
+  const editor = screen.getByRole('textbox', { name: 'Agent 提示词' });
+  await pickOnCanvas('画布图片：旧图');
+  const bar = await pickSkill(user, '电商主图');
+  await user.click(await within(bar).findByRole('button', { name: '风格' }));
+  await user.click(screen.getByRole('menuitemradio', { name: '节日促销' }));
+  await typeAtEnd(user, '山川绿茶');
+  await user.click(screen.getByRole('button', { name: '用「电商主图」开始规划' }));
+
+  expect(await screen.findByText('没能读取选中的参考图，请稍后重试。')).toBeInTheDocument();
+  expect(skills.planSkill).not.toHaveBeenCalled();
+  // The request is back as it was sent: its words, its choice and the picture picked for it.
+  await waitFor(() => expect(editor).toHaveTextContent('山川绿茶'));
+  expect(editor).toHaveTextContent('电商主图');
+  expect(
+    within(screen.getByRole('group', { name: '技能：电商主图' })).getByRole('button', {
+      name: '风格',
+    }),
+  ).toHaveTextContent('节日促销');
+  expect(screen.getByLabelText('作为参考的图')).toHaveTextContent('参考画布上选中的 1 张图');
+
+  await user.click(screen.getByRole('button', { name: '用「电商主图」开始规划' }));
+
+  expect(await screen.findByRole('region', { name: '待确认的方案' })).toBeInTheDocument();
+  expect(images.fetchOutputBlob).toHaveBeenCalledTimes(2);
+  expect(skills.planSkill).toHaveBeenCalledWith('ecommerce', {
+    brief: '山川绿茶',
+    values: { style: '节日促销' },
+    hasReference: true,
+  });
+});
+
+it('picks the pictures picked on the canvas again when a skill sent with them fails', async () => {
+  const user = userEvent.setup();
+  skills.fetchSkillForms.mockResolvedValue([ECOMMERCE_FORM]);
+  skills.planSkill.mockRejectedValueOnce(new Error('无法连接到服务器，请检查网络或稍后重试。'));
+  const session = createGenerationSession('山川茶事');
+  attachGenerationBatch(session.id, 'old-batch', '旧图');
+  historyMocks.batches = [historyBatch('old-batch', 'old.png', '旧图')];
+  renderAgent(`/agent?session=${session.id}`);
+  await pickOnCanvas('画布图片：旧图');
+  await pickSkill(user, '电商主图');
+  await typeAtEnd(user, '山川绿茶');
+  await user.click(screen.getByRole('button', { name: '用「电商主图」开始规划' }));
+
+  expect(await screen.findByText('无法连接到服务器，请检查网络或稍后重试。')).toBeInTheDocument();
+  expect(skills.planSkill).toHaveBeenCalledWith('ecommerce', {
+    brief: '山川绿茶',
+    values: {},
+    hasReference: true,
+  });
+  // Picked again, the picture goes with the request when it is sent again.
+  expect(await screen.findByLabelText('作为参考的图')).toHaveTextContent('参考画布上选中的 1 张图');
+});
+
+it('puts the photos handed over with a skill from another page back when the skill fails', async () => {
+  const user = userEvent.setup();
+  skills.fetchSkillForms.mockResolvedValue([ECOMMERCE_FORM]);
+  skills.planSkill
+    .mockRejectedValueOnce(new Error('无法连接到服务器，请检查网络或稍后重试。'))
+    .mockResolvedValueOnce({
+      title: '电商主图 · 山川绿茶',
+      outputs: [{ id: 'main', label: '主图', aspect: '1:1', prompt: '山川绿茶主图' }],
+    });
+  const photo = new File(['photo'], 'tea.png', { type: 'image/png' });
+  renderAgent({
+    pathname: '/agent',
+    state: agentRequestState('山川绿茶', [photo], undefined, {
+      id: 'ecommerce',
+      choices: { style: '节日促销' },
+    }),
+  });
+
+  expect(await screen.findByText('无法连接到服务器，请检查网络或稍后重试。')).toBeInTheDocument();
+  expect(images.uploadReferenceImages).toHaveBeenCalledWith([photo]);
+  // The photo is back in the composer with the request, as if it had been added here.
+  expect(await screen.findByText('参考图 1/14')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '移除参考图 tea.png' })).toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: 'Agent 提示词' })).toHaveTextContent('山川绿茶');
+
+  await user.click(screen.getByRole('button', { name: '用「电商主图」开始规划' }));
+
+  expect(await screen.findByRole('region', { name: '待确认的方案' })).toBeInTheDocument();
+  expect(skills.planSkill).toHaveBeenLastCalledWith('ecommerce', {
+    brief: '山川绿茶',
+    values: { style: '节日促销' },
+    hasReference: true,
+  });
+  expect(images.uploadReferenceImages).toHaveBeenLastCalledWith([photo]);
 });
 
 it('starts on a request sent from another page, in the session it came from', async () => {

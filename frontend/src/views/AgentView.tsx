@@ -162,6 +162,12 @@ export function AgentView() {
   const [madeSessionId, setMadeSessionId] = useState<string | null>(null);
   useEffect(() => setMadeSessionId(null), [urlSessionId]);
   const activeSessionId = madeSessionId ?? urlSessionId;
+  /**
+   * The project on screen, as last drawn. A request that could not be planned goes back into
+   * the composer only while its own project is still shown, not into another one opened since.
+   */
+  const shownSessionId = useRef(activeSessionId);
+  shownSessionId.current = activeSessionId;
   const session = sessions.find((candidate) => candidate.id === activeSessionId);
   const currentUserId = isAuthenticated ? (user?.id ?? null) : null;
   const turns = useAgentConversation(activeSessionId);
@@ -487,6 +493,21 @@ export function AgentView() {
     setSelection([]);
     const uploaded = upload.selectedFiles.map((item) => item.file);
     upload.clear();
+    /**
+     * The conversation says why the skill could not be planned. The request goes back into
+     * the composer, so what it lacked can be added and it sent again: not when it was stopped,
+     * nor over anything typed or attached in the meantime, nor into another project opened
+     * since.
+     */
+    const putBack = (): void => {
+      const turn = getAgentConversations()[sessionId]?.find((item) => item.id === turnId);
+      if (skill === undefined || turn?.status !== 'failed') return;
+      if (!composerEmpty.current || shownSessionId.current !== sessionId) return;
+      composerSkills.restore(trimmed, sentChoices);
+      // The pictures attached to it come back; those picked on the canvas are picked again.
+      upload.selectFiles([...extraFiles, ...uploaded]);
+      setSelection((current) => (current.length === 0 ? pickedKeys : current));
+    };
     let files: File[];
     try {
       files = [...extraFiles, ...uploaded, ...(await Promise.all(picked.map(referenceFile)))].slice(
@@ -499,6 +520,7 @@ export function AgentView() {
         status: 'failed',
         error: '没能读取选中的参考图，请稍后重试。',
       });
+      putBack();
       return;
     }
     if (planningTurn.current !== target) return;
@@ -513,16 +535,7 @@ export function AgentView() {
       await composerSkills.runAgent(brief, attachments);
       return;
     }
-    if (await composerSkills.runSkill(skill, brief, attachments, sentChoices)) return;
-    // The conversation says why it could not be planned. The request goes back into the
-    // composer, so what it lacked can be added and it sent again: not when it was stopped,
-    // nor over anything typed or attached in the meantime.
-    const turn = getAgentConversations()[sessionId]?.find((item) => item.id === turnId);
-    if (turn?.status !== 'failed' || !composerEmpty.current) return;
-    composerSkills.restore(trimmed, sentChoices);
-    // The pictures attached to it come back; those picked on the canvas are picked again.
-    upload.selectFiles([...extraFiles, ...uploaded]);
-    setSelection((current) => (current.length === 0 ? pickedKeys : current));
+    if (!(await composerSkills.runSkill(skill, brief, attachments, sentChoices))) putBack();
   };
   const startTurnRef = useRef(startTurn);
   startTurnRef.current = startTurn;

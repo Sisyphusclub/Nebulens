@@ -116,8 +116,6 @@ export function useSkillMode({ prompt, setPrompt }: UseSkillModeOptions) {
     const skill = skillInPrompt(text);
     restoredChoices.current = skill === undefined ? null : { skillId: skill.id, choices };
     setPrompt(text);
-    // Also set now, for a skill already active, whose choices nothing would reset.
-    if (skill !== undefined) setSkillChoices(choices);
   };
   const exitSkill = (): void => setPrompt(withoutSkills(prompt));
   const setSkillChoice = (fieldId: string, value: string): void =>

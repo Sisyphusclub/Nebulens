@@ -6,14 +6,12 @@ import { z, ZodError } from 'zod';
 import { env } from '../config/env.js';
 import { AppError } from '../errors/AppError.js';
 import { logger } from '../logger.js';
-import { generateDemoImage } from '../services/demoGeneration.service.js';
 import {
   findDemoPromptCacheHit,
   readCachedDemoPromptImage,
   writeDemoPromptCache,
   type DemoPromptCacheConfig,
 } from '../services/demoPromptCache.service.js';
-import { isUserAdmin } from '../services/adminUser.service.js';
 import { insertImageRecords, type NewImageRecord } from '../services/history.service.js';
 import {
   assertReferenceImagesOwnedByUser,
@@ -71,13 +69,11 @@ const generateBaseBodySchema = z.object({
 });
 
 const generateBodySchema = generateBaseBodySchema.extend({
-  demoPresetId: z.string().min(1).max(100).optional(),
   resolution: z.literal(DEFAULT_IMAGE_RESOLUTION).optional(),
 });
 
 const highResGenerateBodySchema = generateBaseBodySchema.extend({
   resolution: z.enum(HIGH_RES_IMAGE_RESOLUTIONS),
-  demoPresetId: z.never().optional(),
 });
 
 export interface ImagesControllerDeps {
@@ -86,7 +82,6 @@ export interface ImagesControllerDeps {
   userImageApiKeys: UserImageApiKeyService;
   /** Analyzes new images in the background when a vision model is configured. */
   imageAnalysis?: AnalysisQueue;
-  demoGenerationDelayMs?: number;
   demoPromptCache?: DemoPromptCacheConfig;
 }
 
@@ -227,25 +222,6 @@ export function buildImagesController(deps: ImagesControllerDeps): {
       const user = requireUser(req);
       const parsed = parseGenerateBody(generateBodySchema, req.body);
       const request = buildGenerationRequest(req, user.id, parsed, DEFAULT_IMAGE_RESOLUTION);
-
-      if (parsed.demoPresetId !== undefined) {
-        if (!isUserAdmin(user.id)) {
-          throw new AppError('FORBIDDEN', '需要管理员权限。', 403);
-        }
-        if (request.referenceIds.length > 0) {
-          throw new AppError('BAD_REQUEST', '演示模式不支持参考图。', 400);
-        }
-
-        const result = await generateDemoImage({
-          presetId: parsed.demoPresetId,
-          signal,
-          ...(deps.demoGenerationDelayMs !== undefined
-            ? { delayMs: deps.demoGenerationDelayMs }
-            : {}),
-        });
-        await persistAndRespond(request, result, res, signal, deps.imageAnalysis);
-        return;
-      }
 
       const hasReferenceContext = request.referenceIds.length > 0;
       if (hasReferenceContext) {

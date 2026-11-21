@@ -206,7 +206,6 @@ export function createGenerateRequest(input: {
   quality?: ImageQuality;
   isPublic?: boolean;
   isShared?: boolean;
-  demoPresetId?: string;
 }): GenerateRequest {
   const request: GenerateRequest = {
     prompt: input.prompt,
@@ -237,9 +236,6 @@ export function createGenerateRequest(input: {
   }
   if (input.isShared !== undefined) {
     request.isShared = input.isShared;
-  }
-  if (input.demoPresetId !== undefined) {
-    request.demoPresetId = input.demoPresetId;
   }
   return request;
 }

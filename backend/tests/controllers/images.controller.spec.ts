@@ -103,7 +103,6 @@ function buildApp(
   return createApp({
     provider,
     authMiddleware,
-    demoGenerationDelayMs: 0,
     ...(options.demoPrompts !== undefined
       ? {
           demoPromptCache: {
@@ -261,7 +260,6 @@ describe('POST /api/images/generate', () => {
       provider,
       authMiddleware: stubAuth(userId),
       userImageApiKeys,
-      demoGenerationDelayMs: 0,
     });
 
     const response = await request(app)
@@ -292,7 +290,6 @@ describe('POST /api/images/generate', () => {
       provider,
       authMiddleware: stubAuth(userId),
       userImageApiKeys,
-      demoGenerationDelayMs: 0,
     });
 
     const before = await request(app).get('/api/images/quota');
@@ -574,7 +571,6 @@ describe('POST /api/images/generate', () => {
       provider,
       authMiddleware: stubAuth(userId, false),
       userImageApiKeys,
-      demoGenerationDelayMs: 0,
     });
 
     const res = await request(app).post('/api/images/generate/high-res').send({
@@ -703,48 +699,6 @@ describe('POST /api/images/generate', () => {
     expect(after.body.remaining).toBe(18);
   });
 
-  it('lets admins run demo generation without calling provider or consuming quota', async () => {
-    const { provider } = fakeProvider();
-    const userId = `demo-admin-${randomUUID()}`;
-    const app = buildApp(provider, stubAuth(userId, true));
-
-    const before = await request(app).get('/api/images/quota');
-    expect(before.status).toBe(200);
-    expect(before.body.remaining).toBe(20);
-
-    const res = await request(app).post('/api/images/generate').send({
-      prompt: '管理员演示提示词',
-      demoPresetId: 'studio-showcase',
-      isPublic: true,
-    });
-
-    expect(res.status).toBe(200);
-    expect(res.body.generationMode).toBe('text-to-image');
-    expect(res.body.aspectRatio).toBe('1:1');
-    expect(res.body.images).toHaveLength(1);
-    expect(res.body.images[0]).toMatchObject({
-      mime: 'image/png',
-      width: 1024,
-      height: 1024,
-    });
-    expect(provider.generate).not.toHaveBeenCalled();
-
-    const after = await request(app).get('/api/images/quota');
-    expect(after.status).toBe(200);
-    expect(after.body.remaining).toBe(20);
-
-    const history = await request(app).get('/api/history');
-    expect(history.status).toBe(200);
-    expect(history.body.records[0]).toMatchObject({
-      prompt: '管理员演示提示词',
-      isPublic: true,
-    });
-
-    const output = await request(app).get(res.body.images[0].outputUrl as string);
-    expect(output.status).toBe(200);
-    expect(output.headers['content-type']).toContain('image/png');
-  });
-
   it('prepares and reuses configured demo prompt images without a second provider call', async () => {
     const { provider } = fakeProvider();
     const userId = `demo-prompt-${randomUUID()}`;
@@ -861,24 +815,6 @@ describe('POST /api/images/generate', () => {
     expect(provider.generate).toHaveBeenCalledTimes(2);
     const quota = await request(app).get('/api/images/quota');
     expect(quota.body.remaining).toBe(18);
-  });
-
-  it('rejects demo generation for non-admin users before provider or quota work', async () => {
-    const { provider } = fakeProvider();
-    const userId = `demo-user-${randomUUID()}`;
-    const app = buildApp(provider, stubAuth(userId, false));
-
-    const res = await request(app).post('/api/images/generate').send({
-      prompt: '普通用户尝试演示',
-      demoPresetId: 'studio-showcase',
-    });
-
-    expect(res.status).toBe(403);
-    expect(res.body.error.code).toBe('FORBIDDEN');
-    expect(provider.generate).not.toHaveBeenCalled();
-
-    const quota = await request(app).get('/api/images/quota');
-    expect(quota.body.remaining).toBe(20);
   });
 
   it('isolates quota across users (A consuming does not affect B)', async () => {

@@ -36,7 +36,6 @@ export interface GenerateImageOptions {
   quality?: ImageQuality;
   /** False keeps the images to their maker; left out, the server shares them. */
   isShared?: boolean;
-  demoPresetId?: string;
   /** Called once reference files are uploaded, so a retry can reuse them if generation fails. */
   onReferencesUploaded?: (referenceIds: string[]) => void;
 }
@@ -178,7 +177,6 @@ export function useImageGeneration() {
             ...(quality === undefined ? {} : { quality }),
             ...(referenceIds.length ? { referenceIds } : {}),
             ...(options.isShared === undefined ? {} : { isShared: options.isShared }),
-            ...(options.demoPresetId === undefined ? {} : { demoPresetId: options.demoPresetId }),
           }),
           controller.signal,
         );

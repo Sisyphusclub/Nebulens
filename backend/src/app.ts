@@ -44,8 +44,6 @@ export interface AppDeps {
   authMiddleware?: RequestHandler;
   /** Override the admin middleware. Tests can inject allow/deny behavior after auth. */
   adminMiddleware?: RequestHandler;
-  /** Override demo generation delay. Tests set this to 0 to avoid waiting. */
-  demoGenerationDelayMs?: number;
   /** Override demo prompt cache config. Tests set this without mutating the env singleton. */
   demoPromptCache?: DemoPromptCacheConfig;
 }
@@ -119,9 +117,6 @@ export function createApp(deps: AppDeps): Express {
       userImageApiKeys,
       ...(deps.imageAnalysis !== undefined ? { imageAnalysis: deps.imageAnalysis } : {}),
       ...(deps.authMiddleware !== undefined ? { authMiddleware: deps.authMiddleware } : {}),
-      ...(deps.demoGenerationDelayMs !== undefined
-        ? { demoGenerationDelayMs: deps.demoGenerationDelayMs }
-        : {}),
       demoPromptCache: deps.demoPromptCache ?? {
         prompts: env.DEMO_PROMPTS,
         delayMs: env.DEMO_PROMPT_CACHE_DELAY_MS,

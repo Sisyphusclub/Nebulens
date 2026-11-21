@@ -356,7 +356,6 @@ export interface GenerateRequest {
   quality?: ImageQuality;
   isPublic?: boolean;
   isShared?: boolean;
-  demoPresetId?: string;
 }
 
 export interface GenerateResponseItem {

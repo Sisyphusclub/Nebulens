@@ -46,6 +46,8 @@ export function useSkillRun({
   const [awaitingCheck, setAwaitingCheck] = useState<ReadonlyMap<string, string>>(new Map());
   const latest = useRef({ feed, runGeneration, fixText, notify });
   latest.current = { feed, runGeneration, fixText, notify };
+  /** Counts stops, so a picture that comes back after one can tell it was stopped. */
+  const stops = useRef(0);
 
   const start = useCallback((request: SkillRunRequest) => {
     setQueue((current) => [
@@ -56,8 +58,16 @@ export function useSkillRun({
     ]);
   }, []);
 
-  /** Drops the images not yet started; the one in flight is stopped by the caller. */
-  const cancel = useCallback(() => setQueue([]), []);
+  /**
+   * Drops the images not yet started, and the text checks still pending: a redraw is a paid
+   * generation, so nothing more is made after a stop. The one in flight is stopped by the
+   * caller; if it comes back anyway, it is not checked either.
+   */
+  const cancel = useCallback(() => {
+    stops.current += 1;
+    setQueue([]);
+    setAwaitingCheck(new Map());
+  }, []);
 
   useEffect(() => {
     if (running || isGenerating || queue.length === 0) return;
@@ -65,11 +75,12 @@ export function useSkillRun({
     if (job === undefined) return;
     setQueue(rest);
     setRunning(true);
+    const stopsAtStart = stops.current;
     void (async () => {
       try {
         if (job.kind === 'generate') {
           const batchId = await latest.current.runGeneration(job.settings, job.label);
-          if (batchId !== undefined) {
+          if (batchId !== undefined && stops.current === stopsAtStart) {
             setAwaitingCheck((current) => new Map(current).set(batchId, job.label));
           }
         } else {

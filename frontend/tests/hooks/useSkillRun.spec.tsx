@@ -184,3 +184,62 @@ it('drops the images not yet started when cancelled', async () => {
   await waitFor(() => expect(result.current.isRunning).toBe(false));
   expect(runGeneration).toHaveBeenCalledTimes(1);
 });
+
+const WRONG: TextCheckResult = {
+  status: 'issues',
+  segments: [{ text: '¥199', found: '¥169', ok: false }],
+};
+
+it('redraws nothing once stopped, though a text check comes back wrong afterwards', async () => {
+  const runGeneration = vi.fn(() => Promise.resolve<string | undefined>('batch-main'));
+  const { result, rerender, fixText, notify } = setup(runGeneration);
+
+  act(() => result.current.start({ skillLabel: '电商主图', steps: [RUN.steps[0]!] }));
+  await waitFor(() => expect(result.current.isRunning).toBe(false));
+  // The picture is made and waits for its text check when the user stops the request.
+  act(() => result.current.cancel());
+
+  rerender({ isGenerating: false, feed: [feedItem('batch-main', 'done', WRONG)] });
+  await act(async () => Promise.resolve());
+
+  // A redraw is a paid generation: after a stop nothing more is made or announced.
+  expect(fixText).not.toHaveBeenCalled();
+  expect(notify).not.toHaveBeenCalled();
+});
+
+it('leaves unchecked a picture that comes back after the stop', async () => {
+  const releases: Array<(batchId: string | undefined) => void> = [];
+  const runGeneration = vi.fn(
+    () => new Promise<string | undefined>((resolve) => releases.push(resolve)),
+  );
+  const { result, rerender, fixText, notify } = setup(runGeneration);
+
+  act(() => result.current.start({ skillLabel: '电商主图', steps: [RUN.steps[0]!] }));
+  await waitFor(() => expect(runGeneration).toHaveBeenCalledTimes(1));
+  act(() => result.current.cancel());
+  // The picture was already saved when the stop reached it, so its batch still comes back.
+  await act(() => {
+    releases[0]?.('batch-main');
+    return Promise.resolve();
+  });
+  await waitFor(() => expect(result.current.isRunning).toBe(false));
+
+  rerender({ isGenerating: false, feed: [feedItem('batch-main', 'done', WRONG)] });
+  await act(async () => Promise.resolve());
+
+  expect(fixText).not.toHaveBeenCalled();
+  expect(notify).not.toHaveBeenCalled();
+});
+
+it('checks the next request again after a stop', async () => {
+  const runGeneration = vi.fn(() => Promise.resolve<string | undefined>('batch-next'));
+  const { result, rerender, fixText } = setup(runGeneration);
+
+  act(() => result.current.cancel());
+  act(() => result.current.start({ skillLabel: '电商主图', steps: [RUN.steps[0]!] }));
+  await waitFor(() => expect(result.current.isRunning).toBe(false));
+
+  const checked = feedItem('batch-next', 'done', WRONG);
+  rerender({ isGenerating: false, feed: [checked] });
+  await waitFor(() => expect(fixText).toHaveBeenCalledWith(checked, checked.entries[0]));
+});

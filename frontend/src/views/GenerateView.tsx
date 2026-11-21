@@ -434,14 +434,20 @@ export function GenerateView() {
       (session) =>
         !onCanvas(session.id) && session.batchIds.some((batchId) => historyBatchIds.has(batchId)),
     );
-    // Batches that belong to a session, here or on the canvas, are never copied into another.
+    // Pictures are gathered into a new session only when no session holds any, here or on
+    // the canvas, as on a device that has none yet; so every batch collected is unowned. With
+    // a canvas project holding some, the rest are a removed project's, which stays removed.
     const ownedBatchIds = new Set(sessions.flatMap((session) => session.batchIds));
-    const unowned = history.batches.filter((batch) => !ownedBatchIds.has(batch.batchId));
-    if (!restoredSession && unowned.length > 0) {
-      const titleBatch = unowned.find((batch) => !isTextFixPrompt(batch.prompt)) ?? unowned[0];
+    if (
+      !restoredSession &&
+      history.batches.length > 0 &&
+      !history.batches.some((batch) => ownedBatchIds.has(batch.batchId))
+    ) {
+      const titleBatch =
+        history.batches.find((batch) => !isTextFixPrompt(batch.prompt)) ?? history.batches[0];
       const recoveredSession = createSession(titleBatch?.prompt);
       restoredSession = recoveredSession;
-      [...unowned].reverse().forEach((batch) => {
+      [...history.batches].reverse().forEach((batch) => {
         attachGenerationBatch(recoveredSession.id, batch.batchId, batch.prompt);
       });
     }

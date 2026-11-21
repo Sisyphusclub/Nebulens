@@ -2351,38 +2351,12 @@ it('passes over a project the server keeps as a canvas project on a bare visit',
   );
 });
 
-it('gathers only pictures no project holds into a recovery session, never a canvas project’s', async () => {
+it('gathers nothing into a new project on a bare visit while canvas projects hold pictures', async () => {
   historyMocks.batches = [
     makeHistoryBatch('canvas-batch', SET_POSTER, '2026-07-30T09:00:00.000Z'),
-    makeHistoryBatch('orphan-batch', '旧设备作品', '2026-07-01T08:00:00.000Z'),
+    // Left in the assets by a project the user removed from the list.
+    makeHistoryBatch('removed-batch', '海边灯塔', '2026-07-01T08:00:00.000Z'),
   ];
-  const canvas = createGenerationSession('山柚观音上新');
-  attachGenerationBatch(canvas.id, 'canvas-batch', SET_POSTER);
-  addAgentTurn(
-    canvas.id,
-    setTurn({ batchIds: ['canvas-batch'], batchLabels: { 'canvas-batch': '主海报' } }),
-  );
-
-  render(
-    <MemoryRouter initialEntries={['/generate']}>
-      <ToastProvider>
-        <GenerateView />
-        <LocationProbe />
-      </ToastProvider>
-    </MemoryRouter>,
-  );
-
-  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('session='));
-  const recovered = sessionsStored().find((item) => item.id !== canvas.id);
-  expect(recovered?.batchIds).toEqual(['orphan-batch']);
-  expect(screen.getByTestId('location')).toHaveTextContent(`session=${recovered?.id}`);
-  expect(sessionsStored().find((item) => item.id === canvas.id)?.batchIds).toEqual([
-    'canvas-batch',
-  ]);
-});
-
-it('stays on an empty page on a bare visit when only canvas projects hold pictures', async () => {
-  historyMocks.batches = [makeHistoryBatch('canvas-batch', SET_POSTER, '2026-07-30T09:00:00.000Z')];
   const canvas = createGenerationSession('山柚观音上新');
   attachGenerationBatch(canvas.id, 'canvas-batch', SET_POSTER);
   addAgentTurn(
@@ -2400,11 +2374,11 @@ it('stays on an empty page on a bare visit when only canvas projects hold pictur
     </MemoryRouter>,
   );
 
-  // The canvas project is no longer the one to go back to.
+  // The canvas project is no longer the one to go back to, and the removed one stays removed.
   await waitFor(() => expect(getRememberedGenerationSession('user-a')).toBeNull());
+  expect(sessionsStored().map((item) => item.id)).toEqual([canvas.id]);
   expect(screen.getByTestId('location').textContent).toBe('');
   expect(screen.getByRole('heading', { name: '开始你的创作' })).toBeInTheDocument();
-  expect(sessionsStored().map((item) => item.id)).toEqual([canvas.id]);
 });
 
 it('fixes wrong text by regenerating from the image with an edit prompt', async () => {

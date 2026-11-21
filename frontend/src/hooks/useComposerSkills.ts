@@ -9,7 +9,6 @@ import {
   withoutSkills,
 } from '@/data/composerSkills';
 import type { LandingSkill } from '@/data/landingSkills';
-import { openAuthModal } from '@/hooks/useAuthModal';
 import { uploadReferenceImages } from '@/services/api/imagesApi';
 import {
   fetchSkillForms,
@@ -28,7 +27,7 @@ import type { SkillForm, SkillPlan } from '@/types/skill';
 import { resolveAspectChoice } from '@/utils/imageAspect';
 import type { SkillRunRequest } from '@/utils/skillRun';
 
-/** What the Agent is doing, for a page that shows its work instead of toasts. */
+/** What the Agent is doing, for the page to show under the request. */
 export type AgentProgress =
   | { kind: 'selected'; skillLabel: string | null; modelUnavailable: boolean; ms: number }
   | { kind: 'planned'; ms: number }
@@ -40,23 +39,18 @@ interface UseSkillModeOptions {
 }
 
 interface UseComposerSkillsOptions extends UseSkillModeOptions {
-  isAuthenticated: boolean;
-  notify: (message: string, tone?: 'success' | 'error') => void;
   /** The page's current choices; every planned image is made with them. */
   model: ImageModel;
   resolution: ImageResolution;
   quality: ImageQuality;
   isShared: boolean;
   /**
-   * Starts a planned run: the Agent canvas asks first or starts it, the generate page starts it
-   * in place. `points` is what the Agent took from the request, when the server said.
+   * Takes the plan, which the Agent canvas asks about first or starts at once. `points` is
+   * what the Agent took from the request, when the server said.
    */
   onPlanned: (title: string, request: SkillRunRequest, points?: readonly string[]) => void;
-  /**
-   * Given, the hook reports each step and failure here instead of in toasts, and an Agent
-   * run sends every attached image as a reference rather than the first alone.
-   */
-  onAgentProgress?: (progress: AgentProgress) => void;
+  /** Each step of the planning, and why it failed when it did. */
+  onAgentProgress: (progress: AgentProgress) => void;
 }
 
 function attachedFiles(attachments: readonly AgentChatAttachment[]): File[] {
@@ -145,13 +139,12 @@ export function useSkillMode({ prompt, setPrompt }: UseSkillModeOptions) {
 
 /**
  * Skill mode and Agent mode for a composer that plans: on top of useSkillMode, planning a
- * skill's images on the server before they are generated one by one.
+ * skill's images on the server before they are generated one by one. The page asks a
+ * signed-out visitor to sign in before it runs anything; nothing here checks again.
  */
 export function useComposerSkills({
   prompt,
   setPrompt,
-  isAuthenticated,
-  notify,
   model,
   resolution,
   quality,
@@ -162,10 +155,7 @@ export function useComposerSkills({
   const skillMode = useSkillMode({ prompt, setPrompt });
   const { skillChoices, loadForms } = skillMode;
   const [planning, setPlanning] = useState(false);
-  const fail = (message: string): void => {
-    if (onAgentProgress === undefined) notify(message, 'error');
-    else onAgentProgress({ kind: 'failed', message });
-  };
+  const fail = (message: string): void => onAgentProgress({ kind: 'failed', message });
 
   /** Makes each planned image with the page's current choices, one by one. */
   const startPlan = async (
@@ -213,7 +203,7 @@ export function useComposerSkills({
       values: choices,
       hasReference: referenceFiles.length > 0,
     });
-    onAgentProgress?.({ kind: 'planned', ms: Date.now() - startedAt });
+    onAgentProgress({ kind: 'planned', ms: Date.now() - startedAt });
     await startPlan(plan, skill.label, referenceFiles, referenceIds);
   };
 
@@ -225,7 +215,7 @@ export function useComposerSkills({
     // Planning comes first, so a missing text model is reported before anything is uploaded.
     const startedAt = Date.now();
     const plan = await planFreely(brief, referenceFiles.length > 0);
-    onAgentProgress?.({ kind: 'planned', ms: Date.now() - startedAt });
+    onAgentProgress({ kind: 'planned', ms: Date.now() - startedAt });
     const referenceIds = (await uploadReferenceImages([...referenceFiles])).map(
       (upload) => upload.id,
     );
@@ -243,11 +233,6 @@ export function useComposerSkills({
     attachments: readonly AgentChatAttachment[],
     choices: Record<string, string> = skillChoices,
   ): Promise<void> => {
-    if (!isAuthenticated) {
-      // The composer keeps the pill and the brief, so sending again after signing in works.
-      openAuthModal();
-      return;
-    }
     // A skill is written for one image, its own; the rest stay out of it.
     const referenceFiles = attachedFiles(attachments).slice(0, 1);
     setPlanning(true);
@@ -280,14 +265,8 @@ export function useComposerSkills({
     brief: string,
     attachments: readonly AgentChatAttachment[],
   ): Promise<void> => {
-    if (!isAuthenticated) {
-      openAuthModal();
-      return;
-    }
-    const files = attachedFiles(attachments);
-    // The composer sends one reference, as it always has; a page showing the Agent's work
-    // sends every picture picked for the request.
-    const referenceFiles = onAgentProgress === undefined ? files.slice(0, 1) : files;
+    // Every picture picked for the request goes with it as a reference.
+    const referenceFiles = attachedFiles(attachments);
     setPlanning(true);
     try {
       const startedAt = Date.now();
@@ -299,16 +278,13 @@ export function useComposerSkills({
       const forms = skill === undefined ? null : await loadForms();
       const form = skill === undefined ? undefined : forms?.find((item) => item.id === skill.id);
       const chosen = skill !== undefined && form !== undefined ? skill : undefined;
-      onAgentProgress?.({
+      onAgentProgress({
         kind: 'selected',
         skillLabel: chosen?.label ?? null,
         modelUnavailable,
         ms: Date.now() - startedAt,
       });
       if (chosen !== undefined && form !== undefined) {
-        if (onAgentProgress === undefined) {
-          notify(`Agent 选用了「${chosen.label}」，正在规划每张图。`);
-        }
         await planAndStart(chosen, form, briefForSkill(brief, chosen), referenceFiles, {});
         return;
       }

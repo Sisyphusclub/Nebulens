@@ -339,7 +339,6 @@ export function AgentView() {
           notes: [...turn.notes, message],
         }));
     },
-    announceStart: false,
   });
 
   const wasRunning = useRef(false);
@@ -407,8 +406,6 @@ export function AgentView() {
   const composerSkills = useComposerSkills({
     prompt,
     setPrompt,
-    isAuthenticated,
-    notify,
     model,
     resolution,
     quality,

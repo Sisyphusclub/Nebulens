@@ -7,16 +7,16 @@ export interface SkillRunStep {
   settings: GenerationSettingsSnapshot;
 }
 
-/** A planned skill run handed from the homepage to the generate page. */
+/** A planned set of pictures, kept with the Agent request it answers. */
 export interface SkillRunRequest {
   skillLabel: string;
   steps: SkillRunStep[];
 }
 
-/** Reads a skill run from navigation state; anything malformed is ignored. */
-export function readSkillRun(state: unknown): SkillRunRequest | null {
-  if (!isRecord(state) || !isRecord(state.skillRun)) return null;
-  const { skillLabel, steps } = state.skillRun;
+/** Reads a plan kept in this browser or on the server; anything malformed is null. */
+export function readSkillRun(value: unknown): SkillRunRequest | null {
+  if (!isRecord(value)) return null;
+  const { skillLabel, steps } = value;
   if (typeof skillLabel !== 'string' || !Array.isArray(steps) || steps.length === 0) return null;
   const valid = steps.every(
     (step) =>

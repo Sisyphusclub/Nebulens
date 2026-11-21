@@ -1,4 +1,4 @@
-import { ArrowDown, ImagePlus, LoaderCircle, Sparkles } from 'lucide-react';
+import { ArrowDown, ImagePlus, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -12,23 +12,14 @@ import { AiInsightBar } from '@/components/generation/AiInsightBar';
 import { ImageDetailModal } from '@/components/gallery/ImageDetailModal';
 import { LandingAccountActions } from '@/components/landing/LandingAccountActions';
 import { LandingRecommendations } from '@/components/landing/LandingRecommendations';
-import { LandingSkillBar } from '@/components/landing/LandingSkillBar';
 import { ImageApiKeySettingsDialog } from '@/components/settings/ImageApiKeySettingsDialog';
 import { LiquidGlassFrame } from '@/components/common/LiquidGlassFrame';
 import { AgentChatInput } from '@/components/premium/agent-chat-input/agent-chat-input';
 import type { AgentChatAttachment } from '@/components/premium/agent-chat-input/types';
 import { Button } from '@/components/ui/button';
 import { IconTooltip } from '@/components/ui/icon-tooltip';
-import {
-  COMPOSER_SKILLS,
-  findLandingSkill,
-  LIBRARY_SKILLS,
-  skillInPrompt,
-  withoutSkills,
-} from '@/data/composerSkills';
 import { useAuth } from '@/hooks/useAuth';
 import { openAuthModal } from '@/hooks/useAuthModal';
-import { useComposerSkills } from '@/hooks/useComposerSkills';
 import { useFileUpload } from '@/hooks/useFileUpload';
 import {
   attachGenerationBatch,
@@ -46,7 +37,6 @@ import { readReferenceIds, useGenerationSettings } from '@/hooks/useGenerationSe
 import { useImageQuota } from '@/hooks/useImageQuota';
 import { useCreateBarReserve } from '@/hooks/useCreateBarReserve';
 import { useFollowLatestResult } from '@/hooks/useFollowLatestResult';
-import { useSkillRun } from '@/hooks/useSkillRun';
 import { useProjectSync } from '@/hooks/useProjectSync';
 import { clearPromptDraftsWithText, readPromptDraft, usePromptDraft } from '@/hooks/usePromptDraft';
 import { usePromptEnhancer } from '@/hooks/usePromptEnhancer';
@@ -69,7 +59,6 @@ import { downloadUrl } from '@/utils/download';
 import { buildTextFixPrompt, isTextFixPrompt } from '@/utils/textCheck';
 import type { FeedItem } from '@/utils/generationFeed';
 import { readInitialReferenceFiles, requestsAutoGeneration } from '@/utils/generationRouteState';
-import { readSkillRun } from '@/utils/skillRun';
 import { useReleaseJumpTarget, useViewedBatchId } from '@/hooks/useViewedBatchId';
 import {
   prefersReducedMotion,
@@ -95,7 +84,6 @@ export function GenerateView() {
   const { clear: clearUpload, selectFiles: selectUploadFiles } = upload;
   const generation = useImageGeneration();
   const autoGenerationHandled = useRef(false);
-  const skillRunHandled = useRef(false);
   const bareRouteRestoreHandled = useRef(false);
   const [prompt, setPrompt] = useState(searchParams.get('prompt') ?? '');
   /**
@@ -516,51 +504,8 @@ export function GenerateView() {
     }
   };
 
-  const skillRun = useSkillRun({
-    isGenerating: generation.isLoading,
-    feed,
-    runGeneration: (settings) => performGeneration(settings),
-    fixText,
-    notify,
-  });
-  const startSkillRun = skillRun.start;
   // Leaving now would lose the images still being made.
-  useLeaveWarning(generation.isLoading || skillRun.isRunning);
-
-  const composerSkills = useComposerSkills({
-    prompt,
-    setPrompt,
-    isAuthenticated,
-    notify,
-    model,
-    resolution,
-    quality,
-    isShared: !isPrivate,
-    // A run planned here stays in this session; its images join the feed below.
-    onPlanned: (_title, request) => {
-      setPrompt('');
-      startSkillRun(request);
-    },
-  });
-  const { activeSkill } = composerSkills;
-  const submitFromComposer = (text: string): void => {
-    const skill = skillInPrompt(text);
-    if (skill !== undefined) {
-      void composerSkills.runSkill(skill, withoutSkills(text), attachments);
-      return;
-    }
-    submitCurrent(text);
-  };
-
-  // A skill planned on the homepage arrives as navigation state, in its own session.
-  useEffect(() => {
-    if (authLoading || skillRunHandled.current) return;
-    const request = readSkillRun(location.state);
-    if (request === null) return;
-    skillRunHandled.current = true;
-    void navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
-    startSkillRun(request);
-  }, [authLoading, location.pathname, location.search, location.state, navigate, startSkillRun]);
+  useLeaveWarning(generation.isLoading);
 
   const deleteBatch = async (item: FeedItem): Promise<void> => {
     setMutatingId(item.id);
@@ -802,43 +747,14 @@ export function GenerateView() {
           <AgentChatInput
             value={prompt}
             onValueChange={setPrompt}
-            onSubmit={(payload) => submitFromComposer(payload.text)}
-            onStop={() => {
-              skillRun.cancel();
-              generation.cancel();
-            }}
+            onSubmit={(payload) => submitCurrent(payload.text)}
+            onStop={() => generation.cancel()}
             status={generation.isLoading ? 'streaming' : 'ready'}
-            header={
-              activeSkill === undefined ? undefined : (
-                <LandingSkillBar
-                  skill={activeSkill}
-                  form={composerSkills.activeForm}
-                  loadError={composerSkills.skillFormsError}
-                  choices={composerSkills.skillChoices}
-                  showExample={withoutSkills(prompt).length === 0}
-                  onChoiceChange={composerSkills.setSkillChoice}
-                  onUseExample={() =>
-                    setPrompt(`/${activeSkill.label} ${activeSkill.briefExample}`)
-                  }
-                  onExit={composerSkills.exitSkill}
-                />
-              )
-            }
             placeholder="描述你想生成的画面…"
             ariaLabel="图像提示词"
-            submitLabel={
-              activeSkill !== undefined ? `用「${activeSkill.label}」开始生成` : '生成图片'
-            }
+            submitLabel="生成图片"
             submitContent={
-              composerSkills.planning ? (
-                <LoaderCircle aria-hidden="true" className="spin" />
-              ) : (
-                <GenerationSubmitCost
-                  count={composerSkills.activeForm?.outputs.length ?? count}
-                  model={model}
-                  resolution={resolution}
-                />
-              )
+              <GenerationSubmitCost count={count} model={model} resolution={resolution} />
             }
             submitNote={
               <span className="studio-toolbar-meta">
@@ -874,24 +790,20 @@ export function GenerateView() {
                 )}
               </span>
             }
-            disabled={authLoading || composerSkills.planning}
+            disabled={authLoading}
             minRows={2}
             maxRows={7}
             models={[]}
             reasoningLevels={[]}
             speedModes={[]}
             agents={[]}
-            skills={COMPOSER_SKILLS}
+            // Single pictures only: sets of pictures are planned on the Agent canvas. The list
+            // is given, empty, since without one "/" would offer the composer's demo skills.
+            skills={[]}
             attachments={attachments}
             attachmentLimit={MAX_REFERENCE_IMAGES}
             onAttachmentsChange={handleAttachments}
             acceptedFileTypes="image/png,image/jpeg,image/webp"
-            librarySkills={LIBRARY_SKILLS}
-            onLibrarySkillSelect={(skillId) => {
-              const skill = findLandingSkill(skillId);
-              if (skill !== undefined) composerSkills.selectSkill(skill);
-            }}
-            menuSide="top"
             toolbarContent={
               <GenerationComposerControls
                 model={model}
@@ -901,7 +813,6 @@ export function GenerateView() {
                 quality={quality}
                 isPrivate={isPrivate}
                 disabled={generation.isLoading}
-                planned={activeSkill !== undefined}
                 customPanelSide="top"
                 onModelChange={setModel}
                 onAspectChange={setAspect}

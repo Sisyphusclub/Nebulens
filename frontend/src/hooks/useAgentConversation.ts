@@ -107,7 +107,7 @@ export function parseAgentTurn(value: unknown): AgentTurn | null {
   ) {
     return null;
   }
-  const plan = value.plan === undefined ? null : readSkillRun({ skillRun: value.plan });
+  const plan = readSkillRun(value.plan);
   return {
     id: value.id,
     createdAt: value.createdAt,

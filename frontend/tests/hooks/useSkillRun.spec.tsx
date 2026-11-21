@@ -78,7 +78,8 @@ it('generates the images one at a time, each after the previous one finishes, na
 
   await waitFor(() => expect(runGeneration).toHaveBeenCalledTimes(1));
   expect(runGeneration).toHaveBeenLastCalledWith(settings('主图提示词'), '主图');
-  expect(notify).toHaveBeenCalledWith('「电商主图」会依次生成 2 张图，并自动检查文字。');
+  // The plan is already in the conversation, so starting it says nothing more.
+  expect(notify).not.toHaveBeenCalled();
   expect(result.current.isRunning).toBe(true);
 
   await act(() => {

@@ -2450,6 +2450,38 @@ it('makes single pictures only: no modes to switch, and a prompt stays on this p
   expect(seen.pathname).toBe('/generate');
 });
 
+it('makes single pictures only: no skill library, and "/" offers no skills', async () => {
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter initialEntries={['/generate']}>
+      <ToastProvider>
+        <GenerateView />
+      </ToastProvider>
+    </MemoryRouter>,
+  );
+
+  // Skills make whole sets, which the Agent canvas plans; this page has none to pick.
+  expect(screen.queryByRole('button', { name: '技能库' })).not.toBeInTheDocument();
+  const composer = screen.getByRole('textbox', { name: '图像提示词' });
+  await user.type(composer, '/');
+  expect(screen.queryByText('Skills')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^电商主图/ })).not.toBeInTheDocument();
+  // Nor the composer's own demo skills, which it falls back to without a list.
+  expect(screen.queryByRole('button', { name: /^Ads Explorer/ })).not.toBeInTheDocument();
+
+  // A skill typed by hand is words like any other, for one picture.
+  await user.type(composer, '电商主图 山川绿茶');
+  await user.click(screen.getByRole('button', { name: '生成图片' }));
+  await waitFor(() =>
+    expect(generation.generate).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: '/电商主图 山川绿茶' }),
+    ),
+  );
+  expect(generation.generate).toHaveBeenCalledTimes(1);
+  expect(skillsApiMocks.fetchSkillForms).not.toHaveBeenCalled();
+  expect(skillsApiMocks.planSkill).not.toHaveBeenCalled();
+});
+
 it('makes images only their maker can see once that is chosen', async () => {
   const user = userEvent.setup();
   render(

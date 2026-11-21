@@ -21,15 +21,14 @@ interface UseSkillRunOptions {
     label: string,
   ) => Promise<string | undefined>;
   fixText: (item: FeedItem, entry: HistoryEntry) => Promise<void>;
+  /** Tells what happens along the way, such as a picture redrawn for wrong text. */
   notify: (message: string, tone?: 'success' | 'error') => void;
-  /** False where the plan is already on screen, so starting it says nothing more. */
-  announceStart?: boolean;
 }
 
 /**
- * Runs a skill's images one after another, since the page generates one batch at a
- * time, then quality-checks them: once the vision model has read an image, wrong
- * text is redrawn once automatically.
+ * Runs a planned set's images one after another, since the page generates one batch at a
+ * time, then quality-checks them: once the vision model has read an image, wrong text is
+ * redrawn once automatically. Starting says nothing, as the plan is already on screen.
  */
 export function useSkillRun({
   isGenerating,
@@ -37,7 +36,6 @@ export function useSkillRun({
   runGeneration,
   fixText,
   notify,
-  announceStart = true,
 }: UseSkillRunOptions) {
   const [queue, setQueue] = useState<SkillJob[]>([]);
   const [running, setRunning] = useState(false);
@@ -46,8 +44,8 @@ export function useSkillRun({
    * not a ref, so an image whose check landed before it was registered is still seen.
    */
   const [awaitingCheck, setAwaitingCheck] = useState<ReadonlyMap<string, string>>(new Map());
-  const latest = useRef({ feed, runGeneration, fixText, notify, announceStart });
-  latest.current = { feed, runGeneration, fixText, notify, announceStart };
+  const latest = useRef({ feed, runGeneration, fixText, notify });
+  latest.current = { feed, runGeneration, fixText, notify };
 
   const start = useCallback((request: SkillRunRequest) => {
     setQueue((current) => [
@@ -56,11 +54,6 @@ export function useSkillRun({
         (step): SkillJob => ({ kind: 'generate', label: step.label, settings: step.settings }),
       ),
     ]);
-    if (latest.current.announceStart) {
-      latest.current.notify(
-        `「${request.skillLabel}」会依次生成 ${request.steps.length} 张图，并自动检查文字。`,
-      );
-    }
   }, []);
 
   /** Drops the images not yet started; the one in flight is stopped by the caller. */

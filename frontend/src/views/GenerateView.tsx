@@ -38,7 +38,7 @@ import { readReferenceIds, useGenerationSettings } from '@/hooks/useGenerationSe
 import { useImageQuota } from '@/hooks/useImageQuota';
 import { useCreateBarReserve } from '@/hooks/useCreateBarReserve';
 import { useFollowLatestResult } from '@/hooks/useFollowLatestResult';
-import { useProjectSync } from '@/hooks/useProjectSync';
+import { useProjectReady, useProjectSync } from '@/hooks/useProjectSync';
 import { clearPromptDraftsWithText, readPromptDraft, usePromptDraft } from '@/hooks/usePromptDraft';
 import { usePromptEnhancer } from '@/hooks/usePromptEnhancer';
 import { useTeamRecommendations } from '@/hooks/useTeamRecommendations';
@@ -80,6 +80,12 @@ export function GenerateView() {
   const { sessions, create: createSession } = useGenerationSessions();
   const { listed: projectsListed, agentProjectIds } = useProjectSync();
   const agentSessionIds = useAgentSessionIds();
+  /** A project holding a conversation with the Agent is the canvas's, its pictures in sets. */
+  const isCanvasProject = useCallback(
+    (sessionId: string): boolean =>
+      agentSessionIds.has(sessionId) || agentProjectIds.has(sessionId),
+    [agentProjectIds, agentSessionIds],
+  );
   const { quota, isLoading: quotaLoading, refresh: refreshQuota, checkIn } = useImageQuota();
   const imageApiKey = useImageApiKey();
   const upload = useFileUpload();
@@ -129,6 +135,12 @@ export function GenerateView() {
   const [mutatingId, setMutatingId] = useState<string | null>(null);
   const [imageApiKeySettingsOpen, setImageApiKeySettingsOpen] = useState(false);
   const activeSessionId = searchParams.get('session');
+  // A canvas project's sets change with its pictures here, from its conversation and board as
+  // the server holds them. Until those are read the pictures' tools wait, or what this browser
+  // kept from an earlier visit would be saved over newer work.
+  const canvasProjectReady = useProjectReady(
+    activeSessionId !== null && isCanvasProject(activeSessionId) ? activeSessionId : null,
+  );
   const previousSessionId = useRef<string | null>(activeSessionId);
   const accountName = user?.username ?? user?.name ?? '账户';
   const currentUserId = isAuthenticated ? (user?.id ?? null) : null;
@@ -399,10 +411,9 @@ export function GenerateView() {
     if (!history.isHydrated || !projectsListed) return;
     bareRouteRestoreHandled.current = true;
 
-    // A project holding a conversation with the Agent is the canvas's: opened here only on
-    // purpose, never gone back to, as the canvas remembers its own projects too.
-    const onCanvas = (sessionId: string): boolean =>
-      agentSessionIds.has(sessionId) || agentProjectIds.has(sessionId);
+    // A canvas project is opened here only on purpose, never gone back to, as the canvas
+    // remembers its own projects too.
+    const onCanvas = isCanvasProject;
     const rememberedSessionId = getRememberedGenerationSession(currentUserId);
     const historyBatchIds = new Set(history.batches.map((batch) => batch.batchId));
     const rememberedSession = sessions.find((session) => session.id === rememberedSessionId);
@@ -441,13 +452,12 @@ export function GenerateView() {
     void navigate(`/generate?${nextSearch.toString()}`, { replace: true });
   }, [
     activeSessionId,
-    agentProjectIds,
-    agentSessionIds,
     authLoading,
     createSession,
     currentUserId,
     history.batches,
     history.isHydrated,
+    isCanvasProject,
     location.state,
     navigate,
     projectsListed,
@@ -856,7 +866,7 @@ export function GenerateView() {
               key={item.id}
               item={item}
               articleRef={index === visibleFeed.length - 1 ? latestBatchRef : undefined}
-              isGenerating={generation.isLoading}
+              isGenerating={generation.isLoading || !canvasProjectReady}
               isCompleted={completedBatchId === item.id}
               statusMessage={generation.statusMessage}
               mutatingId={mutatingId}

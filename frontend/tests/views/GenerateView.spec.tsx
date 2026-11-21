@@ -86,13 +86,18 @@ const historyMocks = vi.hoisted(() => ({
 }));
 
 // The server keeps no projects unless a test lists some, and takes whatever is saved.
-const projectsApiMocks = vi.hoisted(() => ({ projects: [] as unknown[] }));
+const projectsApiMocks = vi.hoisted(() => ({
+  projects: [] as unknown[],
+  fetchProject: vi.fn(),
+  saveProjectTurn: vi.fn(),
+  saveProjectNodes: vi.fn(),
+}));
 vi.mock('@/services/api/projectsApi', () => ({
   fetchProjects: () => Promise.resolve(projectsApiMocks.projects),
-  fetchProject: () => Promise.resolve(null),
+  fetchProject: projectsApiMocks.fetchProject,
   saveProject: () => Promise.resolve(),
-  saveProjectTurn: () => Promise.resolve(),
-  saveProjectNodes: () => Promise.resolve(),
+  saveProjectTurn: projectsApiMocks.saveProjectTurn,
+  saveProjectNodes: projectsApiMocks.saveProjectNodes,
   deleteProject: () => Promise.resolve(),
 }));
 
@@ -172,6 +177,7 @@ import {
   resetGenerationSessionsForTests,
   upsertGenerationTask,
 } from '@/hooks/useGenerationSessions';
+import { replaceCanvasLayout } from '@/hooks/useCanvasLayout';
 import { resetProjectSyncForTests } from '@/hooks/useProjectSync';
 import type { GenerationSettingsSnapshot } from '@/types/image';
 import { agentSets } from '@/utils/agentSets';
@@ -191,6 +197,9 @@ function deferred<T>() {
 beforeEach(() => {
   vi.clearAllMocks();
   projectsApiMocks.projects = [];
+  projectsApiMocks.fetchProject.mockResolvedValue(null);
+  projectsApiMocks.saveProjectTurn.mockResolvedValue(undefined);
+  projectsApiMocks.saveProjectNodes.mockResolvedValue(undefined);
   resetProjectSyncForTests();
   resetGenerationSessionsForTests();
   resetAgentConversationsForTests();
@@ -2566,7 +2575,10 @@ it('makes a text fix of a canvas set’s picture the picture its set delivers', 
     </MemoryRouter>,
   );
 
-  await user.click(await screen.findByRole('button', { name: '修正文字' }));
+  // The tools wait until the project is known to be ready.
+  const fixButton = await screen.findByRole('button', { name: '修正文字' });
+  await waitFor(() => expect(fixButton).toBeEnabled());
+  await user.click(fixButton);
 
   await waitFor(() =>
     expect(getAgentConversations()[session.id]?.[0]?.redraws).toEqual({
@@ -2601,7 +2613,9 @@ it('keeps a canvas set’s piece in its set when its prompt is edited here', asy
     return element as HTMLElement;
   });
 
-  await user.click(within(batch).getByRole('button', { name: '编辑提示词' }));
+  const edit = within(batch).getByRole('button', { name: '编辑提示词' });
+  await waitFor(() => expect(edit).toBeEnabled());
+  await user.click(edit);
   const draft = within(batch).getByRole('textbox', { name: '编辑生成提示词' });
   await user.clear(draft);
   await user.type(draft, editedPrompt);
@@ -2644,7 +2658,9 @@ it('adds a canvas set’s failed piece to its set once it is retried here', asyn
     </MemoryRouter>,
   );
 
-  await user.click(await screen.findByRole('button', { name: '重试' }));
+  const retry = await screen.findByRole('button', { name: '重试' });
+  await waitFor(() => expect(retry).toBeEnabled());
+  await user.click(retry);
 
   await waitFor(() =>
     expect(getAgentConversations()[session.id]?.[0]).toMatchObject({
@@ -2658,6 +2674,80 @@ it('adds a canvas set’s failed piece to its set once it is retried here', asyn
     ['set-poster.png', '主海报'],
     ['set-square.png', '方图'],
   ]);
+});
+
+it('reads a canvas project from the server before its pictures’ tools change its set', async () => {
+  const user = userEvent.setup();
+  historyMocks.batches = [makeHistoryBatch('set-poster', SET_POSTER, '2026-11-20T08:01:00.000Z')];
+  const project = {
+    id: 'canvas-project',
+    title: '山柚观音上新',
+    createdAt: '2026-11-20T08:00:00.000Z',
+    updatedAt: '2026-11-20T08:30:00.000Z',
+    batchIds: ['set-poster'],
+    tasks: [],
+    turnCount: 1,
+  };
+  projectsApiMocks.projects = [project];
+  // What this browser kept from an earlier visit, before the project was worked on elsewhere.
+  addAgentTurn(project.id, setTurn());
+  replaceCanvasLayout(project.id, { 'set-poster.png': { x: 0, y: 0 } });
+  const detail = deferred<unknown>();
+  projectsApiMocks.fetchProject.mockReturnValueOnce(detail.promise);
+  const editedPrompt = '竖版主海报，标题“山柚观音”，背景换成雪山';
+  generation.generate.mockResolvedValueOnce(generatedBatch('set-poster-edited', editedPrompt));
+  const { container } = render(
+    <MemoryRouter initialEntries={[`/generate?session=${project.id}`]}>
+      <ToastProvider>
+        <GenerateView />
+      </ToastProvider>
+    </MemoryRouter>,
+  );
+  const batch = await waitFor(() => {
+    const element = container.querySelector<HTMLElement>('[data-generation-batch="set-poster"]');
+    expect(element).not.toBeNull();
+    return element as HTMLElement;
+  });
+
+  // Until the server's copy is in, the tools that would change the set wait.
+  expect(within(batch).getByRole('button', { name: '编辑提示词' })).toBeDisabled();
+  expect(projectsApiMocks.fetchProject).toHaveBeenCalledWith(project.id);
+  await act(async () => {
+    detail.resolve({
+      project,
+      turns: [setTurn({ notes: ['在另一台设备上调整过'] })],
+      positions: { 'set-poster.png': { x: 480, y: 260 } },
+    });
+    await detail.promise;
+  });
+  const edit = within(batch).getByRole('button', { name: '编辑提示词' });
+  await waitFor(() => expect(edit).toBeEnabled());
+  await user.click(edit);
+  const draft = within(batch).getByRole('textbox', { name: '编辑生成提示词' });
+  await user.clear(draft);
+  await user.type(draft, editedPrompt);
+  await user.click(within(batch).getByRole('button', { name: '修改' }));
+
+  // What is saved is the server's copy with the change, not the one this browser kept.
+  await waitFor(
+    () =>
+      expect(projectsApiMocks.saveProjectTurn).toHaveBeenLastCalledWith(
+        project.id,
+        expect.objectContaining({
+          batchIds: ['set-poster-edited'],
+          notes: ['在另一台设备上调整过'],
+        }),
+      ),
+    { timeout: 3000 },
+  );
+  await waitFor(
+    () =>
+      expect(projectsApiMocks.saveProjectNodes).toHaveBeenLastCalledWith(
+        project.id,
+        expect.objectContaining({ 'set-poster-edited.png': { x: 480, y: 260 } }),
+      ),
+    { timeout: 3000 },
+  );
 });
 
 const teamRecommendation = {

@@ -1,6 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
-import type { AgentTurn } from '@/hooks/useAgentConversation';
+import {
+  addAgentTurn,
+  getAgentConversations,
+  recordAgentRedraw,
+  replaceAgentBatch,
+  resetAgentConversationsForTests,
+  type AgentTurn,
+} from '@/hooks/useAgentConversation';
 import type { AspectRatio, GenerationSettingsSnapshot, HistoryEntry } from '@/types/image';
 import { agentSets, pieceCheck, setFileName } from '@/utils/agentSets';
 import type { FeedItem } from '@/utils/generationFeed';
@@ -182,6 +189,207 @@ describe('agentSets', () => {
     expect(agentSets([turn({ batchIds: [], batchLabels: {}, failed: 2 })], [failed], NOW)).toEqual(
       [],
     );
+  });
+});
+
+describe('a set whose pictures are changed after it was made, as on the generate page', () => {
+  const SESSION = 'session-1';
+  const WRONG = {
+    status: 'issues' as const,
+    segments: [{ text: '新品上市', found: '新吕上市', ok: false }],
+  };
+  const FIX_PROMPT = '请只修改图中的文字';
+  const turns = (): readonly AgentTurn[] => getAgentConversations()[SESSION] ?? [];
+  const wrongSquare = item('batch-2', [entry('b.png', { textCheck: WRONG })], '方图提示词', '1:1');
+
+  beforeEach(() => {
+    resetAgentConversationsForTests();
+  });
+
+  it('delivers a picture whose text was fixed in place of the wrong one', () => {
+    addAgentTurn(SESSION, turn());
+
+    recordAgentRedraw(SESSION, { batchId: 'batch-2', pictureId: 'b.png' }, 'batch-3');
+    const [set] = agentSets(
+      turns(),
+      [FEED[0] as FeedItem, wrongSquare, item('batch-3', [entry('c.png')], FIX_PROMPT, '1:1')],
+      NOW,
+    );
+
+    expect(set?.finals.map(({ key, label }) => [key, label])).toEqual([
+      ['a.png', '主海报'],
+      ['c.png', '方图'],
+    ]);
+    expect(set?.pieces.find((piece) => piece.key === 'b.png')?.check).toBe('redrawn');
+  });
+
+  it('delivers the newest fix when a picture, or a fix of it, is fixed again', () => {
+    addAgentTurn(SESSION, turn());
+    // Fixed twice from the wrong picture, the second fix still wrong too.
+    recordAgentRedraw(SESSION, { batchId: 'batch-2', pictureId: 'b.png' }, 'fix-1');
+    recordAgentRedraw(SESSION, { batchId: 'batch-2', pictureId: 'b.png' }, 'fix-2');
+    const twice = [
+      FEED[0] as FeedItem,
+      wrongSquare,
+      item('fix-1', [entry('c.png', { textCheck: WRONG })], FIX_PROMPT, '1:1'),
+      item('fix-2', [entry('d.png', { textCheck: WRONG })], FIX_PROMPT, '1:1'),
+    ];
+    expect(agentSets(turns(), twice, NOW)[0]?.finals.map((piece) => piece.key)).toEqual([
+      'a.png',
+      'd.png',
+    ]);
+
+    // Then fixed from that second fix.
+    recordAgentRedraw(SESSION, { batchId: 'fix-2', pictureId: 'd.png' }, 'fix-3');
+    const [set] = agentSets(
+      turns(),
+      [...twice, item('fix-3', [entry('e.png')], FIX_PROMPT, '1:1')],
+      NOW,
+    );
+
+    expect(set?.finals.map(({ key, label }) => [key, label])).toEqual([
+      ['a.png', '主海报'],
+      ['e.png', '方图'],
+    ]);
+    expect(set?.pieces.find((piece) => piece.key === 'e.png')?.redrawOf).toBe('d.png');
+    // A fix that was fixed again is told as redrawn, not as still wrong.
+    expect(set?.pieces.find((piece) => piece.key === 'd.png')?.check).toBe('redrawn');
+    expect(set?.keys).toEqual(['a.png', 'b.png', 'c.png', 'd.png', 'e.png']);
+  });
+
+  it('keeps a piece made again from an edited prompt, under its name and in its place', () => {
+    addAgentTurn(SESSION, turn());
+
+    replaceAgentBatch(SESSION, FEED[0] as FeedItem, 'batch-9');
+    // The old batch is deleted, and the new one is the newest on the board.
+    const [set] = agentSets(
+      turns(),
+      [FEED[1] as FeedItem, item('batch-9', [entry('z.png')], '改过的主海报提示词', '3:4')],
+      NOW,
+    );
+
+    expect(turns()[0]).toMatchObject({
+      batchIds: ['batch-9', 'batch-2'],
+      batchLabels: { 'batch-9': '主海报', 'batch-2': '方图' },
+    });
+    expect(set?.finals.map(({ key, label, aspect }) => [key, label, aspect])).toEqual([
+      ['z.png', '主海报', '3:4'],
+      ['b.png', '方图', '1:1'],
+    ]);
+    expect(set?.keys).toEqual(['z.png', 'b.png']);
+  });
+
+  it('keeps the name of a piece made again for a request kept from before pieces were named', () => {
+    // Out of the plan's order, so only the prompt it was planned with names it.
+    const old = turn({ batchIds: ['batch-2', 'batch-1'] });
+    delete old.batchLabels;
+    addAgentTurn(SESSION, old);
+
+    replaceAgentBatch(SESSION, item('batch-1', [entry('a.png')], '主海报提示词', '3:4'), 'batch-9');
+    const [set] = agentSets(
+      turns(),
+      [
+        item('batch-2', [entry('b.png')], '方图提示词', '1:1'),
+        item('batch-9', [entry('z.png')], '改过的主海报提示词', '3:4'),
+      ],
+      NOW,
+    );
+
+    expect(set?.pieces.map(({ key, label }) => [key, label])).toEqual([
+      ['b.png', '方图'],
+      ['z.png', '主海报'],
+    ]);
+  });
+
+  it('keeps a fix made again as the fix of the same picture', () => {
+    addAgentTurn(SESSION, turn({ redraws: { 'batch-3': 'b.png' } }));
+
+    replaceAgentBatch(SESSION, item('batch-3', [entry('c.png')], FIX_PROMPT, '1:1'), 'batch-4');
+    const [set] = agentSets(
+      turns(),
+      [FEED[0] as FeedItem, wrongSquare, item('batch-4', [entry('d.png')], FIX_PROMPT, '1:1')],
+      NOW,
+    );
+
+    expect(turns()[0]?.redraws).toEqual({ 'batch-4': 'b.png' });
+    expect(set?.finals.map((piece) => piece.key)).toEqual(['a.png', 'd.png']);
+  });
+
+  it('adds a piece that failed and was made on retry to its set, in the plan’s order', () => {
+    addAgentTurn(
+      SESSION,
+      turn({
+        plan: {
+          skillLabel: '活动海报',
+          steps: [
+            { label: '主海报', settings: settings('主海报提示词', '3:4') },
+            { label: '方图', settings: settings('方图提示词', '1:1') },
+            { label: '竖版', settings: settings('竖版提示词', '9:16') },
+          ],
+        },
+        started: 3,
+        failed: 1,
+        batchIds: ['batch-1', 'batch-3'],
+        batchLabels: { 'batch-1': '主海报', 'batch-3': '竖版' },
+      }),
+    );
+    const failed: FeedItem = {
+      ...item('pending-failed', [], '方图提示词', '1:1'),
+      createdAt: '2026-11-17T08:00:30.000Z',
+      error: '上游超时',
+    };
+
+    replaceAgentBatch(SESSION, failed, 'batch-2');
+    const [set] = agentSets(
+      turns(),
+      [
+        FEED[0] as FeedItem,
+        item('batch-3', [entry('c.png')], '竖版提示词', '9:16'),
+        item('batch-2', [entry('b.png')], '方图提示词', '1:1'),
+      ],
+      NOW,
+    );
+
+    expect(turns()[0]).toMatchObject({
+      batchIds: ['batch-1', 'batch-2', 'batch-3'],
+      batchLabels: { 'batch-1': '主海报', 'batch-2': '方图', 'batch-3': '竖版' },
+      failed: 0,
+    });
+    expect(set?.finals.map(({ key, label }) => [key, label])).toEqual([
+      ['a.png', '主海报'],
+      ['b.png', '方图'],
+      ['c.png', '竖版'],
+    ]);
+  });
+
+  it('counts a request whose pieces all failed as done once one is made on retry', () => {
+    addAgentTurn(SESSION, turn({ status: 'failed', batchIds: [], batchLabels: {}, failed: 2 }));
+    const failed: FeedItem = { ...item('pending-failed', [], '方图提示词', '1:1'), error: '失败' };
+
+    replaceAgentBatch(SESSION, failed, 'batch-2');
+
+    expect(turns()[0]).toMatchObject({
+      status: 'done',
+      batchIds: ['batch-2'],
+      batchLabels: { 'batch-2': '方图' },
+      failed: 1,
+    });
+  });
+
+  it('leaves every request as it was when the batch is in none of their sets', () => {
+    addAgentTurn(SESSION, turn());
+    const before = getAgentConversations();
+
+    replaceAgentBatch(SESSION, item('elsewhere', [entry('x.png')], '别的提示词', '1:1'), 'batch-9');
+    replaceAgentBatch(
+      SESSION,
+      { ...item('pending-other', [], '别的提示词', '1:1'), error: '失败' },
+      'batch-10',
+    );
+    recordAgentRedraw(SESSION, { batchId: 'elsewhere', pictureId: 'x.png' }, 'batch-11');
+    replaceAgentBatch('other-session', FEED[0] as FeedItem, 'batch-12');
+
+    expect(getAgentConversations()).toBe(before);
   });
 });
 

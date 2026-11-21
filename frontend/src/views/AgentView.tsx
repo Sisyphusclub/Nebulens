@@ -29,6 +29,7 @@ import {
 import {
   addAgentTurn,
   getAgentConversations,
+  recordAgentRedraw,
   updateAgentTurn,
   useAgentConversation,
   type AgentTurn,
@@ -299,7 +300,6 @@ export function AgentView() {
     const check = entry.record.textCheck;
     if (check === undefined) return;
     const sessionId = activeSessionId;
-    const owner = turns.find((turn) => turn.batchIds.includes(item.id));
     try {
       const blob = await fetchOutputBlob(entry.imageUrl);
       const file = new File([blob], `text-fix-${entry.record.id}`, {
@@ -309,10 +309,8 @@ export function AgentView() {
         { ...item.settings, prompt: buildTextFixPrompt(check), count: 1, referenceIds: [] },
         [file],
       );
-      if (batchId !== undefined && sessionId !== null && owner !== undefined) {
-        updateAgentTurn(sessionId, owner.id, (turn) => ({
-          redraws: { ...turn.redraws, [batchId]: entry.record.id },
-        }));
+      if (batchId !== undefined && sessionId !== null) {
+        recordAgentRedraw(sessionId, { batchId: item.id, pictureId: entry.record.id }, batchId);
       }
     } catch (error) {
       notify(error instanceof Error ? error.message : '无法修正文字，请稍后重试。', 'error');

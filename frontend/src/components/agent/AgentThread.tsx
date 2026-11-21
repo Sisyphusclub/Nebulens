@@ -58,8 +58,9 @@ function checkStep(set: AgentSet): Step | null {
   const redrawn = count('redrawn');
   const wrong = count('issues');
   const unchecked = count('unchecked');
-  // A redraw is checked again; one that is still wrong needs a person to look at it.
-  const stillWrong = set.pieces.filter(
+  // A redraw is checked again; one delivered still wrong needs a person to look at it. A redraw
+  // fixed again since, as on the generate page, is no longer delivered.
+  const stillWrong = set.finals.filter(
     (piece) => piece.redrawOf !== undefined && piece.check === 'issues',
   ).length;
   const checked = count('passed') + redrawn + wrong;

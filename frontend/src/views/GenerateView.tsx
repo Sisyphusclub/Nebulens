@@ -18,6 +18,7 @@ import { AgentChatInput } from '@/components/premium/agent-chat-input/agent-chat
 import type { AgentChatAttachment } from '@/components/premium/agent-chat-input/types';
 import { Button } from '@/components/ui/button';
 import { IconTooltip } from '@/components/ui/icon-tooltip';
+import { recordAgentRedraw } from '@/hooks/useAgentConversation';
 import { useAuth } from '@/hooks/useAuth';
 import { openAuthModal } from '@/hooks/useAuthModal';
 import { useFileUpload } from '@/hooks/useFileUpload';
@@ -486,19 +487,26 @@ export function GenerateView() {
     }
   };
 
-  /** Regenerates one image from itself with an edit prompt that rewrites only the wrong text. */
+  /**
+   * Regenerates one image from itself with an edit prompt that rewrites only the wrong text.
+   * A picture of a set on the Agent canvas is fixed for its set too, which then delivers it.
+   */
   const fixText = async (item: FeedItem, entry: HistoryEntry): Promise<void> => {
     const check = entry.record.textCheck;
     if (check === undefined) return;
+    const sessionId = activeSessionId;
     try {
       const blob = await fetchOutputBlob(entry.imageUrl);
       const file = new File([blob], `text-fix-${entry.record.id}`, {
         type: blob.type || 'image/png',
       });
-      await performGeneration(
+      const batchId = await performGeneration(
         { ...item.settings, prompt: buildTextFixPrompt(check), count: 1, referenceIds: [] },
         [file],
       );
+      if (batchId !== undefined && sessionId !== null) {
+        recordAgentRedraw(sessionId, { batchId: item.id, pictureId: entry.record.id }, batchId);
+      }
     } catch (error) {
       notify(error instanceof Error ? error.message : '无法修正文字，请稍后重试。', 'error');
     }

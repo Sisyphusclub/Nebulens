@@ -5,6 +5,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/hooks/usePublicGallery', () => ({ addPublicRecord: vi.fn() }));
 
+import {
+  addAgentTurn,
+  getAgentConversations,
+  resetAgentConversationsForTests,
+  type AgentTurn,
+} from '@/hooks/useAgentConversation';
 import { useGenerationFeed } from '@/hooks/useGenerationFeed';
 import {
   attachGenerationBatch,
@@ -109,8 +115,26 @@ function setup(session: GenerationSession, userId: string | null = 'user-a') {
   };
 }
 
+/** A request the Agent planned as one picture, made into a set on the canvas. */
+function agentTurn(overrides: Partial<AgentTurn> = {}): AgentTurn {
+  return {
+    id: 'turn-1',
+    createdAt: '2026-07-29T07:00:00.000Z',
+    brief: '雨夜建筑，出一套',
+    references: [],
+    status: 'done',
+    plan: { skillLabel: '雨夜', steps: [{ label: '主视觉', settings }] },
+    started: 1,
+    failed: 0,
+    batchIds: [],
+    notes: [],
+    ...overrides,
+  };
+}
+
 beforeEach(() => {
   resetGenerationSessionsForTests();
+  resetAgentConversationsForTests();
 });
 
 describe('useGenerationFeed', () => {
@@ -287,6 +311,83 @@ describe('useGenerationFeed', () => {
     ]);
     expect(hook.current.completedBatchId).toBe('batch-ok');
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  describe('a batch of an Agent set made again', () => {
+    const saved: FeedItem = {
+      id: 'batch-old',
+      createdAt: '2026-07-29T08:00:00.000Z',
+      entries: result('batch-old').entries,
+      settings,
+    };
+
+    it('takes the old batch’s place and name in its set', async () => {
+      const session = createGenerationSession('会话');
+      attachGenerationBatch(session.id, saved.id, settings.prompt);
+      addAgentTurn(
+        session.id,
+        agentTurn({ batchIds: ['batch-old'], batchLabels: { 'batch-old': '主视觉' } }),
+      );
+      const { result: hook, generate } = setup(session);
+      act(() => hook.current.setFeed([saved]));
+      generate.mockResolvedValue(result('batch-new'));
+
+      await act(() =>
+        hook.current.performGeneration(
+          { ...settings, prompt: '雨夜建筑，霓虹更亮' },
+          [],
+          false,
+          saved,
+        ),
+      );
+
+      expect(getAgentConversations()[session.id]?.[0]).toMatchObject({
+        batchIds: ['batch-new'],
+        batchLabels: { 'batch-new': '主视觉' },
+      });
+    });
+
+    it('joins the set as the piece that had failed, once a retry makes it', async () => {
+      const session = createGenerationSession('会话');
+      const failed: FeedItem = {
+        id: 'pending-failed',
+        createdAt: '2026-07-29T08:00:00.000Z',
+        entries: [],
+        settings,
+        error: '上游失败',
+      };
+      attachGenerationBatch(session.id, failed.id, settings.prompt);
+      addAgentTurn(session.id, agentTurn({ status: 'failed', failed: 1 }));
+      const { result: hook, generate } = setup(session);
+      act(() => hook.current.setFeed([failed]));
+      generate.mockResolvedValue(result('batch-ok'));
+
+      await act(() => hook.current.performGeneration(settings, [], false, failed));
+
+      expect(getAgentConversations()[session.id]?.[0]).toMatchObject({
+        status: 'done',
+        batchIds: ['batch-ok'],
+        batchLabels: { 'batch-ok': '主视觉' },
+        failed: 0,
+      });
+    });
+
+    it('leaves the set as it was when the batch could not be made again', async () => {
+      const session = createGenerationSession('会话');
+      attachGenerationBatch(session.id, saved.id, settings.prompt);
+      addAgentTurn(
+        session.id,
+        agentTurn({ batchIds: ['batch-old'], batchLabels: { 'batch-old': '主视觉' } }),
+      );
+      const before = getAgentConversations();
+      const { result: hook, generate } = setup(session);
+      act(() => hook.current.setFeed([saved]));
+      generate.mockRejectedValue(new Error('再次失败'));
+
+      await act(() => hook.current.performGeneration(settings, [], false, saved));
+
+      expect(getAgentConversations()).toBe(before);
+    });
   });
 
   it('drops the result when the signed-in user changes mid-generation', async () => {

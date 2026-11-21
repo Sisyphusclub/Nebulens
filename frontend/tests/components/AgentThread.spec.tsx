@@ -244,3 +244,29 @@ it('says when a redraw is still wrong, rather than that the text was fixed', () 
     '地铁灯箱3:4图上文字新品上市重画后仍有误',
   );
 });
+
+it('goes by the newest fix when a picture’s text was fixed more than once', () => {
+  // As on the generate page, where a wrong picture can be fixed again after a fix that failed.
+  renderThread(
+    [
+      turn({
+        batchIds: ['batch-2'],
+        batchLabels: { 'batch-2': '地铁灯箱' },
+        redraws: { 'batch-4': 'b.png', 'batch-5': 'b.png' },
+      }),
+    ],
+    [
+      item('batch-2', [entry('b.png', { prompt: LIGHTBOX, textCheck: WRONG })], '3:4'),
+      item('batch-4', [entry('d.png', { prompt: '请只修改图中的文字', textCheck: WRONG })], '3:4'),
+      item('batch-5', [entry('e.png', { prompt: '请只修改图中的文字', textCheck: PASSED })], '3:4'),
+    ],
+  );
+
+  const step = within(screen.getByRole('list', { name: 'Agent 的步骤' })).getByText(
+    '核对了 1 张图上的文字，1 张写错已重画',
+  );
+  expect(step.closest('.agent-step')).toHaveAttribute('data-state', 'done');
+  expect(screen.getByRole('region', { name: '交付清单' })).toHaveTextContent(
+    '地铁灯箱3:4图上文字新品上市重画后无误',
+  );
+});

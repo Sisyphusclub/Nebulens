@@ -158,12 +158,21 @@ vi.mock('@/hooks/useImageHistory', () => ({
 
 import { ToastProvider } from '@/components/common/ToastProvider';
 import {
+  addAgentTurn,
+  getAgentConversations,
+  resetAgentConversationsForTests,
+  type AgentTurn,
+} from '@/hooks/useAgentConversation';
+import {
   attachGenerationBatch,
   createGenerationSession,
   resetGenerationSessionsForTests,
   upsertGenerationTask,
 } from '@/hooks/useGenerationSessions';
 import { resetProjectSyncForTests } from '@/hooks/useProjectSync';
+import type { GenerationSettingsSnapshot } from '@/types/image';
+import { agentSets } from '@/utils/agentSets';
+import type { FeedItem } from '@/utils/generationFeed';
 import { GenerateView } from '@/views/GenerateView';
 
 function deferred<T>() {
@@ -180,6 +189,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetProjectSyncForTests();
   resetGenerationSessionsForTests();
+  resetAgentConversationsForTests();
   authMocks.isAuthenticated = true;
   authMocks.isLoading = false;
   authMocks.isAdmin = true;
@@ -2213,6 +2223,47 @@ it('names a recovery session after its newest creation rather than a text fix', 
   expect(stored.find((item) => item.batchIds.length > 0)?.title).toBe('雪山日出');
 });
 
+const SET_POSTER = '竖版主海报，标题“山柚观音”';
+const SET_SQUARE = '方图，写“冷泡上新”';
+
+function setSettings(prompt: string): GenerationSettingsSnapshot {
+  return {
+    prompt,
+    model: 'gpt-image-2',
+    count: 1,
+    aspectRatio: '16:9',
+    resolution: 'standard',
+    isPublic: false,
+    referenceIds: [],
+  };
+}
+
+/** A request the Agent made into a set on its canvas: a poster, then a square. */
+function setTurn(overrides: Partial<AgentTurn> = {}): AgentTurn {
+  return {
+    id: 'set-turn',
+    createdAt: '2026-11-20T08:00:00.000Z',
+    brief: '山柚观音上新，出一套物料',
+    references: [],
+    status: 'done',
+    planTitle: '山柚观音上新',
+    plan: {
+      skillLabel: '活动海报',
+      steps: [
+        { label: '主海报', settings: setSettings(SET_POSTER) },
+        { label: '方图', settings: setSettings(SET_SQUARE) },
+      ],
+    },
+    started: 2,
+    failed: 0,
+    batchIds: ['set-poster'],
+    batchLabels: { 'set-poster': '主海报' },
+    notes: [],
+    userId: 'user-a',
+    ...overrides,
+  };
+}
+
 it('fixes wrong text by regenerating from the image with an edit prompt', async () => {
   const user = userEvent.setup();
   vi.stubGlobal(
@@ -2295,6 +2346,184 @@ it('fixes wrong text by regenerating from the image with an edit prompt', async 
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+/** What the generate endpoint gives back for one picture. */
+function generatedBatch(batchId: string, prompt: string) {
+  return {
+    batchId,
+    aspectRatio: '16:9' as const,
+    generationMode: 'text-to-image' as const,
+    entries: [
+      {
+        record: {
+          id: `${batchId}.png`,
+          batchId,
+          createdAt: '2026-11-20T09:00:00.000Z',
+          prompt,
+          model: 'gpt-image-2',
+          aspectRatio: '16:9' as const,
+          width: 1792,
+          height: 1024,
+          count: 1,
+          resolution: 'standard' as const,
+          isPublic: false,
+          isFavorite: false,
+        },
+        imageUrl: `/${batchId}.png`,
+      },
+    ],
+  };
+}
+
+/** The set the Agent canvas frames for a project, made of these batches. */
+function canvasSet(
+  sessionId: string,
+  batches: ReadonlyArray<{ batchId: string; createdAt?: string; entries: FeedItem['entries'] }>,
+) {
+  const feed = batches.map(
+    (batch): FeedItem => ({
+      id: batch.batchId,
+      createdAt: batch.createdAt ?? '2026-11-20T09:00:00.000Z',
+      entries: batch.entries,
+      settings: setSettings(batch.entries[0]?.record.prompt ?? ''),
+    }),
+  );
+  return agentSets(getAgentConversations()[sessionId] ?? [], feed)[0];
+}
+
+function withWrongText(batch: ReturnType<typeof makeHistoryBatch>) {
+  return {
+    ...batch,
+    entries: batch.entries.map((entry) => ({
+      ...entry,
+      record: {
+        ...entry.record,
+        textCheck: {
+          status: 'issues' as const,
+          segments: [{ text: '山柚观音', found: '山柚现音', ok: false }],
+        },
+      },
+    })),
+  };
+}
+
+it('makes a text fix of a canvas set’s picture the picture its set delivers', async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() =>
+      Promise.resolve(new Response(new Blob(['png'], { type: 'image/png' }), { status: 200 })),
+    ),
+  );
+  historyMocks.batches = [
+    withWrongText(makeHistoryBatch('set-poster', SET_POSTER, '2026-11-20T08:01:00.000Z')),
+  ];
+  const session = createGenerationSession('山柚观音上新');
+  attachGenerationBatch(session.id, 'set-poster', SET_POSTER);
+  addAgentTurn(session.id, setTurn());
+  const fix = generatedBatch('set-poster-fix', '请只修改图中的文字');
+  generation.generate.mockResolvedValueOnce(fix);
+  render(
+    <MemoryRouter initialEntries={[`/generate?session=${session.id}`]}>
+      <ToastProvider>
+        <GenerateView />
+      </ToastProvider>
+    </MemoryRouter>,
+  );
+
+  await user.click(await screen.findByRole('button', { name: '修正文字' }));
+
+  await waitFor(() =>
+    expect(getAgentConversations()[session.id]?.[0]?.redraws).toEqual({
+      'set-poster-fix': 'set-poster.png',
+    }),
+  );
+  const set = canvasSet(session.id, [...historyMocks.batches, fix]);
+  expect(set?.finals.map(({ key, label }) => [key, label])).toEqual([
+    ['set-poster-fix.png', '主海报'],
+  ]);
+});
+
+it('keeps a canvas set’s piece in its set when its prompt is edited here', async () => {
+  const user = userEvent.setup();
+  historyMocks.batches = [makeHistoryBatch('set-poster', SET_POSTER, '2026-11-20T08:01:00.000Z')];
+  const session = createGenerationSession('山柚观音上新');
+  attachGenerationBatch(session.id, 'set-poster', SET_POSTER);
+  addAgentTurn(session.id, setTurn());
+  const editedPrompt = '竖版主海报，标题“山柚观音”，背景换成雪山';
+  const edited = generatedBatch('set-poster-edited', editedPrompt);
+  generation.generate.mockResolvedValueOnce(edited);
+  const { container } = render(
+    <MemoryRouter initialEntries={[`/generate?session=${session.id}`]}>
+      <ToastProvider>
+        <GenerateView />
+      </ToastProvider>
+    </MemoryRouter>,
+  );
+  const batch = await waitFor(() => {
+    const element = container.querySelector<HTMLElement>('[data-generation-batch="set-poster"]');
+    expect(element).not.toBeNull();
+    return element as HTMLElement;
+  });
+
+  await user.click(within(batch).getByRole('button', { name: '编辑提示词' }));
+  const draft = within(batch).getByRole('textbox', { name: '编辑生成提示词' });
+  await user.clear(draft);
+  await user.type(draft, editedPrompt);
+  await user.click(within(batch).getByRole('button', { name: '修改' }));
+
+  await waitFor(() =>
+    expect(getAgentConversations()[session.id]?.[0]).toMatchObject({
+      batchIds: ['set-poster-edited'],
+      batchLabels: { 'set-poster-edited': '主海报' },
+    }),
+  );
+  // The edited batch replaced the old one on the server.
+  expect(historyMocks.removeBatch).toHaveBeenCalledWith('set-poster');
+  const set = canvasSet(session.id, [edited]);
+  expect(set?.finals.map(({ key, label }) => [key, label])).toEqual([
+    ['set-poster-edited.png', '主海报'],
+  ]);
+});
+
+it('adds a canvas set’s failed piece to its set once it is retried here', async () => {
+  const user = userEvent.setup();
+  historyMocks.batches = [makeHistoryBatch('set-poster', SET_POSTER, '2026-11-20T08:01:00.000Z')];
+  const session = createGenerationSession('山柚观音上新');
+  attachGenerationBatch(session.id, 'set-poster', SET_POSTER);
+  attachGenerationBatch(session.id, 'pending-square', SET_SQUARE);
+  upsertGenerationTask(session.id, {
+    id: 'pending-square',
+    createdAt: '2026-11-20T08:02:00.000Z',
+    settings: setSettings(SET_SQUARE),
+    error: '上游超时',
+  });
+  addAgentTurn(session.id, setTurn({ failed: 1 }));
+  const square = generatedBatch('set-square', SET_SQUARE);
+  generation.generate.mockResolvedValueOnce(square);
+  render(
+    <MemoryRouter initialEntries={[`/generate?session=${session.id}`]}>
+      <ToastProvider>
+        <GenerateView />
+      </ToastProvider>
+    </MemoryRouter>,
+  );
+
+  await user.click(await screen.findByRole('button', { name: '重试' }));
+
+  await waitFor(() =>
+    expect(getAgentConversations()[session.id]?.[0]).toMatchObject({
+      batchIds: ['set-poster', 'set-square'],
+      batchLabels: { 'set-poster': '主海报', 'set-square': '方图' },
+      failed: 0,
+    }),
+  );
+  const set = canvasSet(session.id, [...historyMocks.batches, square]);
+  expect(set?.finals.map(({ key, label }) => [key, label])).toEqual([
+    ['set-poster.png', '主海报'],
+    ['set-square.png', '方图'],
+  ]);
 });
 
 const teamRecommendation = {

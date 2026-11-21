@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
 
 import { createExternalStore } from '@/lib/externalStore';
+import type { FeedItem } from '@/utils/generationFeed';
 import { isRecord } from '@/utils/narrowing';
 import { readSkillRun, type SkillRunRequest } from '@/utils/skillRun';
 
@@ -230,6 +231,129 @@ export function updateAgentTurn(
 }
 
 const NO_TURNS: readonly AgentTurn[] = [];
+
+/**
+ * The request a piece that could not be made belongs to. It leaves a failure card but no
+ * batch with its request, so the card is matched by its prompt to the plan that asked for it:
+ * of the requests with such a piece, the latest one sent before it.
+ */
+export function failedPieceOwner(
+  turns: readonly AgentTurn[],
+  card: Pick<FeedItem, 'createdAt' | 'settings'>,
+): AgentTurn | undefined {
+  const planned = turns.filter((turn) =>
+    turn.plan?.steps.some((step) => step.settings.prompt === card.settings.prompt),
+  );
+  const sentBefore = planned.filter((turn) => turn.createdAt.localeCompare(card.createdAt) <= 0);
+  return sentBefore.at(-1) ?? planned[0];
+}
+
+/** The request whose set holds a batch: it made the batch, or the batch redraws its picture. */
+function holderOf(turns: readonly AgentTurn[], batchId: string): AgentTurn | undefined {
+  return turns.find(
+    (turn) => turn.batchIds.includes(batchId) || turn.redraws?.[batchId] !== undefined,
+  );
+}
+
+/**
+ * Records a picture redrawn to fix its text, on the canvas or on the generate page: the redraw
+ * joins the set that holds the picture, as its corrected version. A picture of no set is left
+ * alone.
+ */
+export function recordAgentRedraw(
+  sessionId: string,
+  picture: { batchId: string; pictureId: string },
+  redrawBatchId: string,
+): void {
+  const holder = holderOf(store.getSnapshot()[sessionId] ?? NO_TURNS, picture.batchId);
+  if (holder === undefined) return;
+  updateAgentTurn(sessionId, holder.id, (turn) => ({
+    redraws: { ...turn.redraws, [redrawBatchId]: picture.pictureId },
+  }));
+}
+
+/** The record with one key renamed, the others kept in their order. */
+function renameKey(
+  record: Readonly<Record<string, string>>,
+  from: string,
+  to: string,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(record).map(([key, value]) => [key === from ? to : key, value]),
+  );
+}
+
+/** A batch made again under a new id takes the old one's place, name and redraw in the set. */
+function takePlace(turn: AgentTurn, previous: FeedItem, batchId: string): Partial<AgentTurn> {
+  // Requests kept from before batches were named knew their pieces by the prompt, which an
+  // edit changes, so the new batch is given the name outright.
+  const label = turn.batchIds.includes(previous.id)
+    ? (turn.batchLabels?.[previous.id] ??
+      turn.plan?.steps.find((step) => step.settings.prompt === previous.settings.prompt)?.label)
+    : undefined;
+  return {
+    batchIds: turn.batchIds.map((id) => (id === previous.id ? batchId : id)),
+    ...(label === undefined
+      ? {}
+      : {
+          batchLabels: {
+            ...renameKey(turn.batchLabels ?? {}, previous.id, batchId),
+            [batchId]: label,
+          },
+        }),
+    ...(turn.redraws === undefined
+      ? {}
+      : { redraws: renameKey(turn.redraws, previous.id, batchId) }),
+  };
+}
+
+/**
+ * A piece that had failed, made at last: it joins the set under its name, in the plan's order,
+ * and a request whose pieces had all failed is done, as it would have been had it come out.
+ */
+function joinFailedPiece(turn: AgentTurn, card: FeedItem, batchId: string): Partial<AgentTurn> {
+  const steps = turn.plan?.steps ?? [];
+  const named = new Set(Object.values(turn.batchLabels ?? {}));
+  const samePrompt = steps.filter((step) => step.settings.prompt === card.settings.prompt);
+  // The same prompt planned twice: the piece not made yet is the one that failed.
+  const step = samePrompt.find((candidate) => !named.has(candidate.label)) ?? samePrompt[0];
+  const rank = (label: string): number => steps.findIndex((candidate) => candidate.label === label);
+  const after =
+    step === undefined
+      ? -1
+      : turn.batchIds.findIndex((id) => {
+          const label = turn.batchLabels?.[id];
+          return label !== undefined && rank(label) > rank(step.label);
+        });
+  return {
+    batchIds:
+      after === -1
+        ? [...turn.batchIds, batchId]
+        : [...turn.batchIds.slice(0, after), batchId, ...turn.batchIds.slice(after)],
+    ...(step === undefined ? {} : { batchLabels: { ...turn.batchLabels, [batchId]: step.label } }),
+    failed: Math.max(0, turn.failed - 1),
+    ...(turn.status === 'failed' ? { status: 'done' as const } : {}),
+  };
+}
+
+/**
+ * Keeps a set whole when one of its batches is made again under a new id, by editing its
+ * prompt or retrying it, here or on the generate page: the new batch takes the old one's place
+ * in the set. A failure card made at last joins the set its piece was planned for. A batch of
+ * no set is left alone.
+ */
+export function replaceAgentBatch(sessionId: string, previous: FeedItem, batchId: string): void {
+  const turns = store.getSnapshot()[sessionId] ?? NO_TURNS;
+  const holder = holderOf(turns, previous.id);
+  if (holder !== undefined) {
+    updateAgentTurn(sessionId, holder.id, (turn) => takePlace(turn, previous, batchId));
+    return;
+  }
+  const owner = previous.error === undefined ? undefined : failedPieceOwner(turns, previous);
+  if (owner !== undefined) {
+    updateAgentTurn(sessionId, owner.id, (turn) => joinFailedPiece(turn, previous, batchId));
+  }
+}
 
 /** The conversation with the Agent in one session, oldest request first. */
 export function useAgentConversation(sessionId: string | null): readonly AgentTurn[] {

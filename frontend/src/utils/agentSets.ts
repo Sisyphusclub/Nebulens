@@ -1,4 +1,4 @@
-import type { AgentTurn } from '@/hooks/useAgentConversation';
+import { failedPieceOwner, type AgentTurn } from '@/hooks/useAgentConversation';
 import { ANALYSIS_POLL_WINDOW_MS } from '@/hooks/useImageHistory';
 import type { HistoryEntry } from '@/types/image';
 import { boardSlots, slotKey } from '@/utils/canvasLayout';
@@ -100,11 +100,7 @@ function piece(
   };
 }
 
-/**
- * The request each failure card belongs to. A piece that could not be made leaves a card on
- * the board but no batch with its request, so the card is matched by its prompt to the plan
- * that asked for it: of the requests with such a piece, the latest one sent before it.
- */
+/** The request each failure card on the board belongs to, as `failedPieceOwner` tells it. */
 function failureOwners(
   turns: readonly AgentTurn[],
   feed: readonly FeedItem[],
@@ -115,11 +111,7 @@ function failureOwners(
   const owners = new Map<string, string[]>();
   for (const item of feed) {
     if (item.error === undefined || claimed.has(item.id)) continue;
-    const planned = turns.filter((turn) =>
-      turn.plan?.steps.some((step) => step.settings.prompt === item.settings.prompt),
-    );
-    const sentBefore = planned.filter((turn) => turn.createdAt.localeCompare(item.createdAt) <= 0);
-    const owner = sentBefore.at(-1) ?? planned[0];
+    const owner = failedPieceOwner(turns, item);
     if (owner === undefined) continue;
     owners.set(owner.id, [...(owners.get(owner.id) ?? []), slotKey(item.id, 0)]);
   }
@@ -154,14 +146,14 @@ export function agentSets(
         pieces.push(piece(entry, label, item.settings.aspectRatio, check));
       }
     });
+    // A redraw can be redrawn again, as on the generate page, so it is told as redrawn too.
     for (const [batchId, original] of redraws) {
       const item = byId.get(batchId);
       const source = pieces.find((candidate) => candidate.key === original);
       if (item === undefined || source === undefined) continue;
       for (const entry of item.entries) {
-        pieces.push(
-          piece(entry, source.label, source.aspect, pieceCheck(entry, false, now), original),
-        );
+        const check = pieceCheck(entry, redrawn.has(entry.record.id), now);
+        pieces.push(piece(entry, source.label, source.aspect, check, original));
       }
     }
     const keys = pieces.map((candidate) => candidate.key);
@@ -171,9 +163,20 @@ export function agentSets(
     }
     if (keys.length === 0) return [];
     keys.push(...(failures.get(turn.id) ?? []));
+    const newestRedrawOf = (key: string): SetPiece | undefined =>
+      [...pieces].reverse().find((other) => other.redrawOf === key);
+    // The newest redraw of a picture stands in for it, and a redraw of that redraw for both.
+    // A redraw always comes after the picture it fixes, so following them comes to an end.
     const finals = pieces
       .filter((candidate) => candidate.redrawOf === undefined)
-      .map((original) => pieces.find((other) => other.redrawOf === original.key) ?? original);
+      .map((original) => {
+        let final = original;
+        for (let next = newestRedrawOf(final.key); next !== undefined; ) {
+          final = next;
+          next = newestRedrawOf(final.key);
+        }
+        return final;
+      });
     return [
       { turnId: turn.id, title, planned: turn.plan.steps.length, running, keys, pieces, finals },
     ];

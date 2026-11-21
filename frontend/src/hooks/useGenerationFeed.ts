@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { replaceAgentBatch } from '@/hooks/useAgentConversation';
 import {
   attachGenerationBatch,
   rememberGenerationSession,
@@ -297,6 +298,8 @@ export function useGenerationFeed({
       releaseReferencePreviews();
       removeGenerationTask(generationSessionId, pendingId);
       replaceGenerationBatch(generationSessionId, pendingId, result.batchId);
+      // A batch of a set on the Agent's canvas leaves its place in the set to the new one.
+      if (replaceItem) replaceAgentBatch(generationSessionId, replaceItem, result.batchId);
       setActiveHistoryBatchId(result.batchId);
       setCompletedBatchId(result.batchId);
       let replacementCleanupFailed = false;

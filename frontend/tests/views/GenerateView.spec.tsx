@@ -85,9 +85,10 @@ const historyMocks = vi.hoisted(() => ({
   update: vi.fn(),
 }));
 
-// The server keeps no projects in these tests and takes whatever is saved.
+// The server keeps no projects unless a test lists some, and takes whatever is saved.
+const projectsApiMocks = vi.hoisted(() => ({ projects: [] as unknown[] }));
 vi.mock('@/services/api/projectsApi', () => ({
-  fetchProjects: () => Promise.resolve([]),
+  fetchProjects: () => Promise.resolve(projectsApiMocks.projects),
   fetchProject: () => Promise.resolve(null),
   saveProject: () => Promise.resolve(),
   saveProjectTurn: () => Promise.resolve(),
@@ -166,6 +167,8 @@ import {
 import {
   attachGenerationBatch,
   createGenerationSession,
+  getRememberedGenerationSession,
+  rememberGenerationSession,
   resetGenerationSessionsForTests,
   upsertGenerationTask,
 } from '@/hooks/useGenerationSessions';
@@ -187,6 +190,7 @@ function deferred<T>() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  projectsApiMocks.projects = [];
   resetProjectSyncForTests();
   resetGenerationSessionsForTests();
   resetAgentConversationsForTests();
@@ -2263,6 +2267,136 @@ function setTurn(overrides: Partial<AgentTurn> = {}): AgentTurn {
     ...overrides,
   };
 }
+
+function sessionsStored() {
+  return JSON.parse(
+    window.localStorage.getItem('nebulens-generation-sessions-v1') ?? '[]',
+  ) as Array<{ id: string; title: string; batchIds: string[] }>;
+}
+
+it('goes back to a project made on this page, never a canvas project, on a bare visit', async () => {
+  historyMocks.batches = [
+    makeHistoryBatch('canvas-batch', SET_POSTER, '2026-07-30T09:00:00.000Z'),
+    makeHistoryBatch('plain-batch', '海边灯塔', '2026-07-30T08:00:00.000Z'),
+  ];
+  const plain = createGenerationSession('海边灯塔');
+  attachGenerationBatch(plain.id, 'plain-batch', '海边灯塔');
+  const canvas = createGenerationSession('山柚观音上新');
+  attachGenerationBatch(canvas.id, 'canvas-batch', SET_POSTER);
+  addAgentTurn(
+    canvas.id,
+    setTurn({ batchIds: ['canvas-batch'], batchLabels: { 'canvas-batch': '主海报' } }),
+  );
+  // The canvas made the last picture, so its project is the one remembered.
+  rememberGenerationSession('user-a', canvas.id);
+
+  render(
+    <MemoryRouter initialEntries={['/generate']}>
+      <ToastProvider>
+        <GenerateView />
+        <LocationProbe />
+      </ToastProvider>
+    </MemoryRouter>,
+  );
+
+  await waitFor(() =>
+    expect(screen.getByTestId('location')).toHaveTextContent(`session=${plain.id}`),
+  );
+  const results = await screen.findByRole('region', { name: '本次创作结果' });
+  await waitFor(() => expect(results).toHaveTextContent('海边灯塔'));
+  expect(results).not.toHaveTextContent('山柚观音');
+});
+
+it('passes over a project the server keeps as a canvas project on a bare visit', async () => {
+  historyMocks.batches = [
+    makeHistoryBatch('canvas-batch', SET_POSTER, '2026-07-30T09:00:00.000Z'),
+    makeHistoryBatch('plain-batch', '海边灯塔', '2026-07-30T08:00:00.000Z'),
+  ];
+  const plain = createGenerationSession('海边灯塔');
+  attachGenerationBatch(plain.id, 'plain-batch', '海边灯塔');
+  // Its conversation is on the server only, not yet fetched into this browser.
+  projectsApiMocks.projects = [
+    {
+      id: 'server-canvas',
+      title: '山柚观音上新',
+      createdAt: '2026-07-30T09:00:00.000Z',
+      updatedAt: '2026-07-30T09:30:00.000Z',
+      batchIds: ['canvas-batch'],
+      tasks: [],
+      turnCount: 2,
+    },
+  ];
+  rememberGenerationSession('user-a', 'server-canvas');
+
+  render(
+    <MemoryRouter initialEntries={['/generate']}>
+      <ToastProvider>
+        <GenerateView />
+        <LocationProbe />
+      </ToastProvider>
+    </MemoryRouter>,
+  );
+
+  await waitFor(() =>
+    expect(screen.getByTestId('location')).toHaveTextContent(`session=${plain.id}`),
+  );
+});
+
+it('gathers only pictures no project holds into a recovery session, never a canvas project’s', async () => {
+  historyMocks.batches = [
+    makeHistoryBatch('canvas-batch', SET_POSTER, '2026-07-30T09:00:00.000Z'),
+    makeHistoryBatch('orphan-batch', '旧设备作品', '2026-07-01T08:00:00.000Z'),
+  ];
+  const canvas = createGenerationSession('山柚观音上新');
+  attachGenerationBatch(canvas.id, 'canvas-batch', SET_POSTER);
+  addAgentTurn(
+    canvas.id,
+    setTurn({ batchIds: ['canvas-batch'], batchLabels: { 'canvas-batch': '主海报' } }),
+  );
+
+  render(
+    <MemoryRouter initialEntries={['/generate']}>
+      <ToastProvider>
+        <GenerateView />
+        <LocationProbe />
+      </ToastProvider>
+    </MemoryRouter>,
+  );
+
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('session='));
+  const recovered = sessionsStored().find((item) => item.id !== canvas.id);
+  expect(recovered?.batchIds).toEqual(['orphan-batch']);
+  expect(screen.getByTestId('location')).toHaveTextContent(`session=${recovered?.id}`);
+  expect(sessionsStored().find((item) => item.id === canvas.id)?.batchIds).toEqual([
+    'canvas-batch',
+  ]);
+});
+
+it('stays on an empty page on a bare visit when only canvas projects hold pictures', async () => {
+  historyMocks.batches = [makeHistoryBatch('canvas-batch', SET_POSTER, '2026-07-30T09:00:00.000Z')];
+  const canvas = createGenerationSession('山柚观音上新');
+  attachGenerationBatch(canvas.id, 'canvas-batch', SET_POSTER);
+  addAgentTurn(
+    canvas.id,
+    setTurn({ batchIds: ['canvas-batch'], batchLabels: { 'canvas-batch': '主海报' } }),
+  );
+  rememberGenerationSession('user-a', canvas.id);
+
+  render(
+    <MemoryRouter initialEntries={['/generate']}>
+      <ToastProvider>
+        <GenerateView />
+        <LocationProbe />
+      </ToastProvider>
+    </MemoryRouter>,
+  );
+
+  // The canvas project is no longer the one to go back to.
+  await waitFor(() => expect(getRememberedGenerationSession('user-a')).toBeNull());
+  expect(screen.getByTestId('location').textContent).toBe('');
+  expect(screen.getByRole('heading', { name: '开始你的创作' })).toBeInTheDocument();
+  expect(sessionsStored().map((item) => item.id)).toEqual([canvas.id]);
+});
 
 it('fixes wrong text by regenerating from the image with an edit prompt', async () => {
   const user = userEvent.setup();

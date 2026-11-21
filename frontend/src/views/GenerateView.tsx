@@ -18,7 +18,7 @@ import { AgentChatInput } from '@/components/premium/agent-chat-input/agent-chat
 import type { AgentChatAttachment } from '@/components/premium/agent-chat-input/types';
 import { Button } from '@/components/ui/button';
 import { IconTooltip } from '@/components/ui/icon-tooltip';
-import { recordAgentRedraw } from '@/hooks/useAgentConversation';
+import { recordAgentRedraw, useAgentSessionIds } from '@/hooks/useAgentConversation';
 import { useAuth } from '@/hooks/useAuth';
 import { openAuthModal } from '@/hooks/useAuthModal';
 import { useFileUpload } from '@/hooks/useFileUpload';
@@ -78,7 +78,8 @@ export function GenerateView() {
   const { user, isAuthenticated, isLoading: authLoading, logout } = useAuth();
   const history = useImageHistory();
   const { sessions, create: createSession } = useGenerationSessions();
-  const { listed: projectsListed } = useProjectSync();
+  const { listed: projectsListed, agentProjectIds } = useProjectSync();
+  const agentSessionIds = useAgentSessionIds();
   const { quota, isLoading: quotaLoading, refresh: refreshQuota, checkIn } = useImageQuota();
   const imageApiKey = useImageApiKey();
   const upload = useFileUpload();
@@ -398,11 +399,16 @@ export function GenerateView() {
     if (!history.isHydrated || !projectsListed) return;
     bareRouteRestoreHandled.current = true;
 
+    // A project holding a conversation with the Agent is the canvas's: opened here only on
+    // purpose, never gone back to, as the canvas remembers its own projects too.
+    const onCanvas = (sessionId: string): boolean =>
+      agentSessionIds.has(sessionId) || agentProjectIds.has(sessionId);
     const rememberedSessionId = getRememberedGenerationSession(currentUserId);
     const historyBatchIds = new Set(history.batches.map((batch) => batch.batchId));
     const rememberedSession = sessions.find((session) => session.id === rememberedSessionId);
     const rememberedSessionIsRestorable = Boolean(
       rememberedSession &&
+      !onCanvas(rememberedSession.id) &&
       (rememberedSession.transientTasks.length > 0 ||
         rememberedSession.batchIds.some(
           (batchId) => batchId.startsWith('pending-') || historyBatchIds.has(batchId),
@@ -413,17 +419,18 @@ export function GenerateView() {
     }
 
     let restoredSession = rememberedSessionIsRestorable ? rememberedSession : undefined;
-    restoredSession ??= sessions.find((session) =>
-      session.batchIds.some((batchId) => historyBatchIds.has(batchId)),
+    restoredSession ??= sessions.find(
+      (session) =>
+        !onCanvas(session.id) && session.batchIds.some((batchId) => historyBatchIds.has(batchId)),
     );
-    // Only reached when no local session owns any history batch, so every batch collected
-    // here is unowned; batches that belong to a session are never copied into another.
-    if (!restoredSession && history.batches.length > 0) {
-      const titleBatch =
-        history.batches.find((batch) => !isTextFixPrompt(batch.prompt)) ?? history.batches[0];
+    // Batches that belong to a session, here or on the canvas, are never copied into another.
+    const ownedBatchIds = new Set(sessions.flatMap((session) => session.batchIds));
+    const unowned = history.batches.filter((batch) => !ownedBatchIds.has(batch.batchId));
+    if (!restoredSession && unowned.length > 0) {
+      const titleBatch = unowned.find((batch) => !isTextFixPrompt(batch.prompt)) ?? unowned[0];
       const recoveredSession = createSession(titleBatch?.prompt);
       restoredSession = recoveredSession;
-      [...history.batches].reverse().forEach((batch) => {
+      [...unowned].reverse().forEach((batch) => {
         attachGenerationBatch(recoveredSession.id, batch.batchId, batch.prompt);
       });
     }
@@ -434,6 +441,8 @@ export function GenerateView() {
     void navigate(`/generate?${nextSearch.toString()}`, { replace: true });
   }, [
     activeSessionId,
+    agentProjectIds,
+    agentSessionIds,
     authLoading,
     createSession,
     currentUserId,

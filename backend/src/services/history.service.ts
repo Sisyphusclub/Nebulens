@@ -56,11 +56,6 @@ export interface TeamImageRecordPage {
   nextCursor?: string;
 }
 
-export interface PublicImageRecordPage {
-  records: PublicImageRecordDTO[];
-  nextCursor?: string;
-}
-
 export const DEFAULT_PUBLIC_HISTORY_PAGE_SIZE = 24;
 export const MAX_PUBLIC_HISTORY_PAGE_SIZE = 50;
 
@@ -307,39 +302,6 @@ export function listImageRecordsForUser(userId: string): ImageRecordDTO[] {
   return rows.map(toDTO);
 }
 
-export function listPublicImageRecords(input: {
-  cursor?: string;
-  limit: number;
-}): PublicImageRecordPage {
-  const cursor = input.cursor === undefined ? undefined : decodePublicCursor(input.cursor);
-  const cursorCondition =
-    cursor === undefined
-      ? undefined
-      : or(
-          lt(imageRecords.createdAt, new Date(cursor.createdAt)),
-          and(
-            eq(imageRecords.createdAt, new Date(cursor.createdAt)),
-            lt(imageRecords.id, cursor.id),
-          ),
-        );
-  const rows = db
-    .select()
-    .from(imageRecords)
-    .where(and(eq(imageRecords.isPublic, true), cursorCondition))
-    .orderBy(desc(imageRecords.createdAt), desc(imageRecords.id))
-    .limit(input.limit + 1)
-    .all();
-  const pageRows = rows.slice(0, input.limit);
-  const records = pageRows.map(toPublicDTO);
-  const last = pageRows.at(-1);
-  return {
-    records,
-    ...(rows.length > input.limit && last !== undefined
-      ? { nextCursor: encodePublicCursor(last.createdAt, last.id) }
-      : {}),
-  };
-}
-
 function selectTeamRows() {
   return db
     .select({
@@ -448,22 +410,6 @@ export async function deleteImageRecordForUser(userId: string, id: string): Prom
     .all();
   await cleanupDeletedOutputs(removed.map((row) => row.filename));
   return removed.length;
-}
-
-/** Removes one public gallery record regardless of owner. Intended for admin moderation. */
-export function removePublicImageRecordFromGalleryAsAdmin(id: string): number {
-  const candidateIds = imageRecordIdCandidates(id);
-  const result = db
-    .update(imageRecords)
-    .set({ isPublic: false })
-    .where(and(inArray(imageRecords.id, candidateIds), eq(imageRecords.isPublic, true)))
-    .run();
-  return result.changes;
-}
-
-function imageRecordIdCandidates(id: string): string[] {
-  if (/\.(png|jpeg|webp)$/i.test(id)) return [id];
-  return [id, `${id}.png`, `${id}.jpeg`, `${id}.webp`];
 }
 
 /** Deletes every record in `batchId` owned by `userId`. */

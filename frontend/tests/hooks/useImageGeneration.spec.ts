@@ -157,6 +157,37 @@ describe('useImageGeneration', () => {
     );
   });
 
+  it('never asks for a public image, and records new images as not public', async () => {
+    api.generateImage.mockResolvedValue({
+      batchId: 'batch-not-public',
+      aspectRatio: '1:1',
+      generationMode: 'text-to-image',
+      images: [
+        {
+          id: 'not-public.png',
+          outputUrl: '/api/outputs/not-public.png',
+          filename: 'not-public.png',
+          mime: 'image/png',
+          width: 1024,
+          height: 1024,
+        },
+      ],
+    });
+    history.addImageRecord.mockImplementation((record: unknown) => ({
+      record,
+      imageUrl: '/api/outputs/not-public.png',
+    }));
+    const { result } = renderHook(() => useImageGeneration());
+
+    await act(async () => {
+      await result.current.generate({ prompt: '草图' });
+    });
+    expect(api.generateImage.mock.calls[0]?.[0]).not.toHaveProperty('isPublic');
+    expect(history.addImageRecord).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isPublic: false }),
+    );
+  });
+
   it('discards a generation response after the authenticated account changes', async () => {
     const response = deferred<{
       batchId: string;
@@ -176,7 +207,7 @@ describe('useImageGeneration', () => {
 
     let pending!: Promise<Awaited<ReturnType<typeof result.current.generate>>>;
     act(() => {
-      pending = result.current.generate({ prompt: 'belongs to A', isPublic: true });
+      pending = result.current.generate({ prompt: 'belongs to A' });
     });
     await waitFor(() => expect(api.generateImage).toHaveBeenCalledOnce());
 

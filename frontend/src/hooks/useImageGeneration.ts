@@ -34,7 +34,6 @@ export interface GenerateImageOptions {
   aspectRatio?: AspectRatio;
   resolution?: ImageResolution;
   quality?: ImageQuality;
-  isPublic?: boolean;
   /** False keeps the images to their maker; left out, the server shares them. */
   isShared?: boolean;
   demoPresetId?: string;
@@ -178,7 +177,6 @@ export function useImageGeneration() {
             ...(options.resolution === undefined ? {} : { resolution: options.resolution }),
             ...(quality === undefined ? {} : { quality }),
             ...(referenceIds.length ? { referenceIds } : {}),
-            isPublic: options.isPublic ?? false,
             ...(options.isShared === undefined ? {} : { isShared: options.isShared }),
             ...(options.demoPresetId === undefined ? {} : { demoPresetId: options.demoPresetId }),
           }),
@@ -200,7 +198,7 @@ export function useImageGeneration() {
             resolution: options.resolution ?? DEFAULT_IMAGE_RESOLUTION,
             ...(quality === undefined ? {} : { quality }),
             elapsedMs: Date.now() - startedAt,
-            isPublic: options.isPublic ?? false,
+            isPublic: false,
             isShared: options.isShared ?? true,
             isFavorite: false,
             ...(referenceIds[0] === undefined ? {} : { referenceId: referenceIds[0] }),

@@ -11,9 +11,7 @@ import { createApp } from '../../src/app.js';
 import { env } from '../../src/config/env.js';
 import { db } from '../../src/db/drizzle.js';
 import { user, userQuota } from '../../src/db/schema.js';
-import { sqlite } from '../../src/db/sqlite.js';
 import { AppError } from '../../src/errors/AppError.js';
-import { insertImageRecords } from '../../src/services/history.service.js';
 import type { ImageGenerationProvider } from '../../src/services/providers/ImageGenerationProvider.js';
 import { saveOutput } from '../../src/storage/localStorage.js';
 import type { GenerateInput, GenerateOutput } from '../../src/types/image.js';
@@ -66,13 +64,6 @@ function stubAuth(userId: string): RequestHandler {
   ensureUser(userId);
   return (req, _res, next) => {
     req.user = { id: userId, email: `${userId}@test.local` };
-    next();
-  };
-}
-
-function allowAdmin(): RequestHandler {
-  return (req, _res, next) => {
-    req.user = { ...req.user!, isAdmin: true };
     next();
   };
 }
@@ -227,188 +218,30 @@ describe('history asset metadata', () => {
   });
 });
 
-describe('GET /api/history/public', () => {
-  it('returns public records from every user without requiring authentication', async () => {
+describe('retired public gallery', () => {
+  it('no longer lists or moderates public images, and leaves the legacy flag alone', async () => {
     const denyAuth: RequestHandler = (_req, _res, next) => {
       next(new AppError('UNAUTHORIZED', 'Authentication required', 401));
     };
-    const userA = `hist-public-a-${randomUUID()}`;
-    const userB = `hist-public-b-${randomUUID()}`;
-    const provider = fakeProvider();
-    const appA = createApp({ provider, authMiddleware: stubAuth(userA) });
-    const appB = createApp({ provider, authMiddleware: stubAuth(userB) });
-    const publicApp = createApp({ provider, authMiddleware: denyAuth });
-
-    await request(appA).post('/api/images/generate').send({ prompt: 'A private', count: 1 });
-    await request(appA)
-      .post('/api/images/generate')
-      .send({ prompt: 'A public', count: 1, isPublic: true });
-    await request(appB)
-      .post('/api/images/generate')
-      .send({ prompt: 'B public', count: 1, isPublic: true });
-
-    const res = await request(publicApp).get('/api/history/public');
-
-    expect(res.status).toBe(200);
-    expect(res.body.records.map((r: { prompt: string }) => r.prompt)).toEqual(
-      expect.arrayContaining(['A public', 'B public']),
-    );
-    expect(res.body.records.some((r: { prompt: string }) => r.prompt === 'A private')).toBe(false);
-    expect(res.body.records.every((r: { isPublic: boolean }) => r.isPublic)).toBe(true);
-  });
-
-  it('paginates a shared timestamp without duplicates and strips reference identifiers', async () => {
-    const userId = `hist-page-${randomUUID()}`;
-    ensureUser(userId);
-    const createdAt = new Date(Date.now() + 60_000);
-    const ids = [`${randomUUID()}.png`, `${randomUUID()}.png`, `${randomUUID()}.png`].sort(
-      (left, right) => right.localeCompare(left),
-    );
-    insertImageRecords(
-      ids.map((id) => ({
-        id,
-        batchId: randomUUID(),
-        userId,
-        prompt: `page ${id}`,
-        model: 'gpt-image-2',
-        referenceId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.png',
-        referenceIds: ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.png'],
-        filename: id,
-        mime: 'image/png',
-        width: 1024,
-        height: 1024,
-        count: 1,
-        resolution: 'standard',
-        isPublic: true,
-        createdAt,
-      })),
-    );
-    const app = createApp({ provider: fakeProvider(), authMiddleware: stubAuth(userId) });
-
-    const first = await request(app).get('/api/history/public?limit=2');
-    expect(first.status).toBe(200);
-    expect(first.body.records.map((record: { id: string }) => record.id)).toEqual(ids.slice(0, 2));
-    expect(first.body.nextCursor).toEqual(expect.any(String));
-    expect(
-      first.body.records.every(
-        (record: Record<string, unknown>) =>
-          record['referenceId'] === undefined && record['referenceIds'] === undefined,
-      ),
-    ).toBe(true);
-
-    const second = await request(app).get(
-      `/api/history/public?limit=2&cursor=${encodeURIComponent(first.body.nextCursor as string)}`,
-    );
-    expect(second.status).toBe(200);
-    expect(second.body.records[0].id).toBe(ids[2]);
-    expect(
-      new Set([
-        ...first.body.records.map((record: { id: string }) => record.id),
-        ...second.body.records.map((record: { id: string }) => record.id),
-      ]).size,
-    ).toBe(first.body.records.length + second.body.records.length);
-  });
-
-  it('rejects oversized pages and invalid cursors', async () => {
-    const app = createApp({ provider: fakeProvider() });
-
-    expect((await request(app).get('/api/history/public?limit=51')).status).toBe(400);
-    expect((await request(app).get('/api/history/public?cursor=not-a-cursor')).status).toBe(400);
-  });
-
-  it('uses the public created-at/id composite index', () => {
-    const plan = sqlite
-      .prepare(
-        'EXPLAIN QUERY PLAN SELECT * FROM image_records WHERE is_public = 1 ORDER BY created_at DESC, id DESC LIMIT 24',
-      )
-      .all() as Array<{ detail: string }>;
-
-    expect(plan.some((row) => row.detail.includes('image_records_public_created_id_idx'))).toBe(
-      true,
-    );
-  });
-});
-
-describe('DELETE /api/history/public/:id', () => {
-  it('lets an admin remove another user public image from the gallery without deleting owner history', async () => {
-    const ownerId = `hist-public-owner-${randomUUID()}`;
-    const adminId = `hist-public-admin-${randomUUID()}`;
+    const ownerId = `hist-retired-gallery-${randomUUID()}`;
     const provider = fakeProvider();
     const ownerApp = createApp({ provider, authMiddleware: stubAuth(ownerId) });
-    const adminApp = createApp({
-      provider,
-      authMiddleware: stubAuth(adminId),
-      adminMiddleware: allowAdmin(),
-    });
+    const anonymousApp = createApp({ provider, authMiddleware: denyAuth });
 
     const generated = await request(ownerApp)
       .post('/api/images/generate')
-      .send({ prompt: 'public moderation target', count: 1, isPublic: true });
+      .send({ prompt: 'legacy public image', count: 1, isPublic: true });
     expect(generated.status).toBe(200);
     const id = generated.body.images[0].id as string;
 
-    const deleted = await request(adminApp).delete(`/api/history/public/${id}`);
-    expect(deleted.status).toBe(204);
+    expect((await request(anonymousApp).get('/api/history/public')).status).toBe(401);
+    expect((await request(ownerApp).get('/api/history/public')).status).toBe(404);
+    expect((await request(ownerApp).delete(`/api/history/public/${id}`)).status).toBe(404);
 
-    const publicGallery = await request(adminApp).get('/api/history/public');
-    expect(publicGallery.body.records.some((r: { id: string }) => r.id === id)).toBe(false);
-
-    const ownerHistory = await request(ownerApp).get('/api/history');
-    const ownerRecord = ownerHistory.body.records.find((r: { id: string }) => r.id === id);
-    expect(ownerRecord).toMatchObject({ id, isPublic: false });
-  });
-
-  it('also accepts the output UUID without its image extension', async () => {
-    const ownerId = `hist-public-owner-short-${randomUUID()}`;
-    const adminId = `hist-public-admin-short-${randomUUID()}`;
-    const provider = fakeProvider();
-    const ownerApp = createApp({ provider, authMiddleware: stubAuth(ownerId) });
-    const adminApp = createApp({
-      provider,
-      authMiddleware: stubAuth(adminId),
-      adminMiddleware: allowAdmin(),
+    const history = await request(ownerApp).get('/api/history');
+    expect(history.body.records.find((record: { id: string }) => record.id === id)).toMatchObject({
+      isPublic: true,
     });
-
-    const generated = await request(ownerApp)
-      .post('/api/images/generate')
-      .send({ prompt: 'public moderation short id target', count: 1, isPublic: true });
-    const id = generated.body.images[0].id as string;
-    const uuidWithoutExt = id.replace(/\.[^.]+$/u, '');
-
-    const deleted = await request(adminApp).delete(`/api/history/public/${uuidWithoutExt}`);
-    expect(deleted.status).toBe(204);
-
-    const publicGallery = await request(adminApp).get('/api/history/public');
-    expect(publicGallery.body.records.some((r: { id: string }) => r.id === id)).toBe(false);
-  });
-
-  it('returns 403 for ordinary users removing public gallery images directly', async () => {
-    const ownerId = `hist-public-owner-${randomUUID()}`;
-    const ordinaryId = `hist-public-ordinary-${randomUUID()}`;
-    const provider = fakeProvider();
-    const ownerApp = createApp({ provider, authMiddleware: stubAuth(ownerId) });
-    const ordinaryApp = createApp({ provider, authMiddleware: stubAuth(ordinaryId) });
-
-    const generated = await request(ownerApp)
-      .post('/api/images/generate')
-      .send({ prompt: 'protected public image', count: 1, isPublic: true });
-    const id = generated.body.images[0].id as string;
-
-    const res = await request(ordinaryApp).delete(`/api/history/public/${id}`);
-    expect(res.status).toBe(403);
-    expect(res.body.error.code).toBe('FORBIDDEN');
-  });
-
-  it('returns 401 for anonymous public gallery delete attempts', async () => {
-    const denyAuth: RequestHandler = (_req, _res, next) => {
-      next(new AppError('UNAUTHORIZED', 'Authentication required', 401));
-    };
-    const app = createApp({ provider: fakeProvider(), authMiddleware: denyAuth });
-
-    const res = await request(app).delete('/api/history/public/nope.png');
-
-    expect(res.status).toBe(401);
-    expect(res.body.error.code).toBe('UNAUTHORIZED');
   });
 });
 

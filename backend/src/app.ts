@@ -134,7 +134,6 @@ export function createApp(deps: AppDeps): Express {
     '/api/history',
     buildHistoryRouter({
       ...(deps.authMiddleware !== undefined ? { authMiddleware: deps.authMiddleware } : {}),
-      ...(deps.adminMiddleware !== undefined ? { adminMiddleware: deps.adminMiddleware } : {}),
     }),
   );
   app.use(

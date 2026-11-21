@@ -4,6 +4,7 @@ import type { AgentChatAttachment } from '@/components/premium/agent-chat-input/
 import {
   briefForSkill,
   findLandingSkill,
+  missingSkillInput,
   skillInPrompt,
   withoutSkills,
 } from '@/data/composerSkills';
@@ -33,9 +34,12 @@ export type AgentProgress =
   | { kind: 'planned'; ms: number }
   | { kind: 'failed'; message: string };
 
-interface UseComposerSkillsOptions {
+interface UseSkillModeOptions {
   prompt: string;
   setPrompt: (prompt: string) => void;
+}
+
+interface UseComposerSkillsOptions extends UseSkillModeOptions {
   isAuthenticated: boolean;
   notify: (message: string, tone?: 'success' | 'error') => void;
   /** The page's current choices; every planned image is made with them. */
@@ -44,8 +48,8 @@ interface UseComposerSkillsOptions {
   quality: ImageQuality;
   isShared: boolean;
   /**
-   * Starts a planned run: the homepage opens it in a new session, the generate page in place.
-   * `points` is what the Agent took from the request, when the server said.
+   * Starts a planned run: the Agent canvas asks first or starts it, the generate page starts it
+   * in place. `points` is what the Agent took from the request, when the server said.
    */
   onPlanned: (title: string, request: SkillRunRequest, points?: readonly string[]) => void;
   /**
@@ -61,27 +65,20 @@ function attachedFiles(attachments: readonly AgentChatAttachment[]): File[] {
   );
 }
 
+function unavailable(skill: LandingSkill): string {
+  return `技能「${skill.label}」暂时不可用，请稍后再试。`;
+}
+
 /**
- * Skill mode and Agent mode for a composer: the skill pill and its choices, and planning a
- * skill's images on the server before they are generated one by one.
+ * Skill mode for a composer: the skill whose pill is in the prompt, its form and the choices
+ * picked for it, and what it still lacks before it can be sent. The home page hands a skill
+ * over to the Agent canvas with these; a page that plans skills itself uses useComposerSkills.
  */
-export function useComposerSkills({
-  prompt,
-  setPrompt,
-  isAuthenticated,
-  notify,
-  model,
-  resolution,
-  quality,
-  isShared,
-  onPlanned,
-  onAgentProgress,
-}: UseComposerSkillsOptions) {
+export function useSkillMode({ prompt, setPrompt }: UseSkillModeOptions) {
   const activeSkill = skillInPrompt(prompt);
   const [skillForms, setSkillForms] = useState<SkillForm[] | null>(null);
   const [skillFormsError, setSkillFormsError] = useState<string | null>(null);
   const [skillChoices, setSkillChoices] = useState<Record<string, string>>({});
-  const [planning, setPlanning] = useState(false);
   const activeSkillId = activeSkill?.id;
   const activeForm = skillForms?.find((form) => form.id === activeSkillId);
 
@@ -107,10 +104,6 @@ export function useComposerSkills({
     setPrompt(`/${skill.label} ${withoutSkills(prompt)}`);
   };
   const exitSkill = (): void => setPrompt(withoutSkills(prompt));
-  const fail = (message: string): void => {
-    if (onAgentProgress === undefined) notify(message, 'error');
-    else onAgentProgress({ kind: 'failed', message });
-  };
   const setSkillChoice = (fieldId: string, value: string): void =>
     setSkillChoices((current) => ({ ...current, [fieldId]: value }));
 
@@ -120,6 +113,58 @@ export function useComposerSkills({
     const forms = await fetchSkillForms();
     setSkillForms(forms);
     return forms;
+  };
+
+  /**
+   * What the skill still lacks before it is sent, read from the form the pill loaded, or null
+   * when it has it all. Until the forms are in, that cannot be told, and it says so.
+   */
+  const missingForSkill = (
+    skill: LandingSkill,
+    brief: string,
+    attachments: readonly AgentChatAttachment[],
+  ): string | null => {
+    if (skillForms === null) return skillFormsError ?? '技能还在加载，请稍后再试。';
+    const form = skillForms.find((candidate) => candidate.id === skill.id);
+    if (form === undefined) return unavailable(skill);
+    return missingSkillInput(form, brief, attachedFiles(attachments).length > 0);
+  };
+
+  return {
+    activeSkill,
+    activeForm,
+    skillFormsError,
+    skillChoices,
+    setSkillChoice,
+    selectSkill,
+    exitSkill,
+    loadForms,
+    missingForSkill,
+  };
+}
+
+/**
+ * Skill mode and Agent mode for a composer that plans: on top of useSkillMode, planning a
+ * skill's images on the server before they are generated one by one.
+ */
+export function useComposerSkills({
+  prompt,
+  setPrompt,
+  isAuthenticated,
+  notify,
+  model,
+  resolution,
+  quality,
+  isShared,
+  onPlanned,
+  onAgentProgress,
+}: UseComposerSkillsOptions) {
+  const skillMode = useSkillMode({ prompt, setPrompt });
+  const { skillChoices, loadForms } = skillMode;
+  const [planning, setPlanning] = useState(false);
+  const fail = (message: string): void => {
+    if (onAgentProgress === undefined) notify(message, 'error');
+    else onAgentProgress({ kind: 'failed', message });
   };
 
   /** Makes each planned image with the page's current choices, one by one. */
@@ -210,16 +255,12 @@ export function useComposerSkills({
       const forms = await loadForms();
       const form = forms.find((candidate) => candidate.id === skill.id);
       if (form === undefined) {
-        fail(`技能「${skill.label}」暂时不可用，请稍后再试。`);
+        fail(unavailable(skill));
         return;
       }
-      if (form.reference === 'required' && referenceFiles.length === 0) {
-        fail(`请先上传${form.referenceLabel ?? '参考图'}。`);
-        return;
-      }
-      const required = form.fields.find((field) => field.required && field.kind !== 'choice');
-      if (required !== undefined && brief.length === 0) {
-        fail(`请在描述里写上${required.label}。`);
+      const missing = missingSkillInput(form, brief, referenceFiles.length > 0);
+      if (missing !== null) {
+        fail(missing);
         return;
       }
       await planAndStart(skill, form, brief, referenceFiles, choices);
@@ -280,14 +321,8 @@ export function useComposerSkills({
   };
 
   return {
-    activeSkill,
-    activeForm,
-    skillFormsError,
-    skillChoices,
-    setSkillChoice,
+    ...skillMode,
     planning,
-    selectSkill,
-    exitSkill,
     runSkill,
     runAgent,
   };

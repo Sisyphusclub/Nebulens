@@ -42,7 +42,6 @@ afterEach(() => {
 
 interface QuickProps {
   value: string;
-  disabled: boolean;
 }
 
 function renderQuick(props: Partial<QuickProps> = {}) {
@@ -58,7 +57,6 @@ function renderQuick(props: Partial<QuickProps> = {}) {
         onValueChange={onValueChange}
         onSubmit={onSubmit}
         placeholder="描述你想生成的画面..."
-        disabled={current.disabled ?? false}
       />
     </>
   );
@@ -149,17 +147,6 @@ it('leaves Enter alone while a Chinese input method is composing, and with Shift
 
   fireEvent.keyDown(box, { key: 'Enter' });
   expect(onSubmit).toHaveBeenCalledTimes(1);
-});
-
-it('cannot be used while a skill is being planned', () => {
-  const { onSubmit } = renderQuick({ value: '雨夜', disabled: true });
-  scrollHeroComposer(false);
-
-  const box = screen.getByRole('textbox', { name: '快速创作提示词' });
-  expect(box).toBeDisabled();
-  expect(screen.getByRole('button', { name: '发送提示词' })).toBeDisabled();
-  fireEvent.keyDown(box, { key: 'Enter' });
-  expect(onSubmit).not.toHaveBeenCalled();
 });
 
 it('never shows where the browser cannot tell what is on screen, and stops watching when it goes', () => {

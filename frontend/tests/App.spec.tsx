@@ -180,6 +180,7 @@ import {
   TEMPLATE_SHORTCUT_CATEGORIES,
 } from '@/data/creationTemplates';
 import { addAgentTurn, resetAgentConversationsForTests } from '@/hooks/useAgentConversation';
+import { closeAuthModal } from '@/hooks/useAuthModal';
 import {
   attachGenerationBatch,
   createGenerationSession,
@@ -440,7 +441,7 @@ describe('React application routes', () => {
     expect(screen.queryByRole('group', { name: '常用技能' })).not.toBeInTheDocument();
   });
 
-  it('asks for the image a reference-based skill works from before it plans anything', async () => {
+  it('asks for the image a reference-based skill works from before handing it to the canvas', async () => {
     const user = userEvent.setup();
     renderRoute('/');
 
@@ -449,13 +450,58 @@ describe('React application routes', () => {
     await user.type(screen.getByRole('textbox', { name: '首页创作提示词' }), '海边礁石');
 
     expect(within(bar).getByText('需附商品图')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '用「商品换背景」开始生成' }));
+    await user.click(screen.getByRole('button', { name: '用「商品换背景」开始规划' }));
 
     expect(await screen.findByText('请先上传商品图。')).toBeInTheDocument();
+    // Nothing is handed over: the page stays, and no empty project is made.
+    expect(screen.getByLabelText('当前路由')).toHaveTextContent(/^\/$/);
+    expect(getGenerationSessions()).toEqual([]);
     expect(skillMocks.planSkill).not.toHaveBeenCalled();
   });
 
-  it('runs a skill: plans every image, then generates them one by one in a new session', async () => {
+  it('asks for what a skill must be told before handing it to the canvas', async () => {
+    const user = userEvent.setup();
+    renderRoute('/');
+
+    await pickSkillBySlash(user, '电商主图');
+    const bar = await screen.findByRole('group', { name: '技能：电商主图' });
+    // The skill's form is in, so what it must be told is known.
+    expect(await within(bar).findByLabelText('将生成')).toHaveTextContent('主图');
+    await user.click(screen.getByRole('button', { name: '用「电商主图」开始规划' }));
+
+    expect(await screen.findByText('请在描述里写上商品名称。')).toBeInTheDocument();
+    expect(screen.getByLabelText('当前路由')).toHaveTextContent(/^\/$/);
+    expect(getGenerationSessions()).toEqual([]);
+    expect(skillMocks.planSkill).not.toHaveBeenCalled();
+  });
+
+  it('has a signed-out visitor sign in before anything else, and keeps the skill and its words', async () => {
+    authMocks.user = null;
+    authMocks.isAuthenticated = false;
+    const user = userEvent.setup();
+    renderRoute('/');
+
+    await pickSkillBySlash(user, '商品换背景');
+    const bar = await screen.findByRole('group', { name: '技能：商品换背景' });
+    const editor = screen.getByRole('textbox', { name: '首页创作提示词' });
+    await user.type(editor, '海边礁石');
+    expect(within(bar).getByText('需附商品图')).toBeInTheDocument();
+    try {
+      await user.click(screen.getByRole('button', { name: '用「商品换背景」开始规划' }));
+
+      // Signing in comes first; what the skill still needs is told when it is sent again.
+      expect(await screen.findByRole('dialog', { name: '欢迎回来' })).toBeInTheDocument();
+      expect(screen.queryByText('请先上传商品图。')).not.toBeInTheDocument();
+      expect(editor).toHaveTextContent('商品换背景');
+      expect(editor).toHaveTextContent('海边礁石');
+      expect(screen.getByLabelText('当前路由')).toHaveTextContent(/^\/$/);
+      expect(getGenerationSessions()).toEqual([]);
+    } finally {
+      act(() => closeAuthModal());
+    }
+  });
+
+  it('hands a skill and the options picked for it to the Agent canvas, which plans it and asks first', async () => {
     const user = userEvent.setup();
     skillMocks.planSkill.mockResolvedValue({
       title: '电商主图 · 山川绿茶',
@@ -497,15 +543,26 @@ describe('React application routes', () => {
     await user.type(screen.getByRole('textbox', { name: '首页创作提示词' }), '山川绿茶，高山云雾');
     await user.click(within(bar).getByRole('button', { name: '风格' }));
     await user.click(screen.getByRole('menuitemradio', { name: '节日促销' }));
-    await user.click(screen.getByRole('button', { name: '用「电商主图」开始生成' }));
+    await user.click(screen.getByRole('button', { name: '用「电商主图」开始规划' }));
 
+    // The canvas plans the set with that skill and its options, in a new project, and asks
+    // before it spends any credits.
+    const plan = await screen.findByRole('region', { name: '待确认的方案' });
     await waitFor(() =>
-      expect(skillMocks.planSkill).toHaveBeenCalledWith('ecommerce', {
-        brief: '山川绿茶，高山云雾',
-        values: { style: '节日促销' },
-        hasReference: false,
-      }),
+      expect(screen.getByLabelText('当前路由')).toHaveTextContent('/agent?session='),
     );
+    expect(skillMocks.planSkill).toHaveBeenCalledWith('ecommerce', {
+      brief: '山川绿茶，高山云雾',
+      values: { style: '节日促销' },
+      hasReference: false,
+    });
+    expect(skillMocks.selectSkillForBrief).not.toHaveBeenCalled();
+    expect(screen.getByText('使用技能「电商主图」')).toBeInTheDocument();
+    expect(plan).toHaveTextContent('2 张 · 预计 2 积分');
+    expect(generation.generate).not.toHaveBeenCalled();
+
+    await user.click(within(plan).getByRole('button', { name: '开始生成' }));
+
     await waitFor(() => expect(generation.generate).toHaveBeenCalledTimes(2));
     expect(
       generation.generate.mock.calls.map(([options]) => [
@@ -517,7 +574,9 @@ describe('React application routes', () => {
       ['山川绿茶主图，右下角写着“¥199”', '1:1', 1],
       ['山川绿茶卖点图，列出“高山云雾”', '3:4', 1],
     ]);
-    expect(screen.getByLabelText('当前路由')).toHaveTextContent('/generate?session=');
+    // The set is laid out on the canvas, and nothing goes to the generate page.
+    expect(await screen.findAllByRole('button', { name: /^画布图片：/ })).toHaveLength(2);
+    expect(screen.getByLabelText('当前路由')).not.toHaveTextContent('/generate');
   });
 
   it('starts in Agent mode: the server picks the skill, then its images are planned and made', async () => {

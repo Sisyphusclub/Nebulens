@@ -7,6 +7,7 @@ import type {
   AgentChatSkill,
 } from '@/components/premium/agent-chat-input/types';
 import { LANDING_SKILLS, type LandingSkill } from '@/data/landingSkills';
+import type { SkillForm } from '@/types/skill';
 
 /** A decorative icon; the label next to it names the thing. */
 function icon(Icon: LucideIcon) {
@@ -63,6 +64,25 @@ export function briefForSkill(brief: string, skill: LandingSkill): string {
     'u',
   );
   return brief.trim().replace(opening, '').trim();
+}
+
+/**
+ * What a skill still lacks before it can be planned, said to the person, or null when it has
+ * it all: first the picture it works from, if it needs one, then what it must be told. Choices
+ * always have one picked, so they never hold it back. The home page checks this before handing
+ * a skill over, and the canvas again before planning it, so the two never disagree.
+ */
+export function missingSkillInput(
+  form: SkillForm,
+  brief: string,
+  hasReference: boolean,
+): string | null {
+  if (form.reference === 'required' && !hasReference) {
+    return `请先上传${form.referenceLabel ?? '参考图'}。`;
+  }
+  const required = form.fields.find((field) => field.required && field.kind !== 'choice');
+  if (required !== undefined && brief.trim() === '') return `请在描述里写上${required.label}。`;
+  return null;
 }
 
 export function findLandingSkill(id: string): LandingSkill | undefined {

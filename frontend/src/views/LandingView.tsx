@@ -1,4 +1,3 @@
-import { LoaderCircle } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
@@ -36,10 +35,9 @@ import { IMAGE_PROMPT_EXAMPLES } from '@/data/imagePromptExamples';
 import type { LandingSkill } from '@/data/landingSkills';
 import { useAuth } from '@/hooks/useAuth';
 import { openAuthModal } from '@/hooks/useAuthModal';
-import { useComposerSkills } from '@/hooks/useComposerSkills';
+import { useSkillMode } from '@/hooks/useComposerSkills';
 import { useImageQuota } from '@/hooks/useImageQuota';
 import { useImageApiKey } from '@/hooks/useImageApiKey';
-import { useGenerationSessions } from '@/hooks/useGenerationSessions';
 import { usePrivateGeneration } from '@/hooks/usePrivateGeneration';
 import { usePromptDraft } from '@/hooks/usePromptDraft';
 import { usePromptEnhancer } from '@/hooks/usePromptEnhancer';
@@ -66,7 +64,7 @@ import {
   normalizeAspectChoiceForResolution,
   supportsImageQuality,
 } from '@/types/image';
-import { agentRequestState } from '@/utils/agentRequest';
+import { agentRequestState, type AgentRequestSkill } from '@/utils/agentRequest';
 
 export function LandingView() {
   const navigate = useNavigate();
@@ -77,7 +75,6 @@ export function LandingView() {
   const { quota, isLoading: quotaLoading, checkIn } = useImageQuota();
   const imageApiKey = useImageApiKey();
   const { notify } = useToast();
-  const { create: createSession } = useGenerationSessions();
   const [selectedRecommendation, setSelectedRecommendation] = useState<TeamRecommendation | null>(
     null,
   );
@@ -127,25 +124,9 @@ export function LandingView() {
   // The Agent is the main way in, so the home composer starts there. The generate page makes
   // single pictures only.
   const [mode, setMode] = useState<ComposerModeId>('agent');
-  const composerSkills = useComposerSkills({
-    prompt,
-    setPrompt,
-    isAuthenticated,
-    notify,
-    model,
-    resolution,
-    quality,
-    isShared: !isPrivate,
-    // The run opens in a new session on the generate page, which makes the images one by one.
-    onPlanned: (title, skillRun) => {
-      const session = createSession(title);
-      clearPromptDraft();
-      void navigate(`/generate?${new URLSearchParams({ session: session.id }).toString()}`, {
-        state: { skillRun },
-      });
-    },
-  });
-  const { activeForm, skillFormsError, skillChoices, planning: planningSkill } = composerSkills;
+  // A skill picked here is planned and made on the Agent canvas; this page only checks it.
+  const composerSkills = useSkillMode({ prompt, setPrompt });
+  const { activeForm, skillFormsError, skillChoices } = composerSkills;
   const agentMode = mode === 'agent' && activeSkill === undefined;
   const placeholder = mode === 'agent' ? AGENT_PLACEHOLDER : '描述你想生成的画面...';
   const accountName = user?.username ?? user?.name ?? '账户';
@@ -235,7 +216,7 @@ export function LandingView() {
   ): void => {
     const skill = skillInPrompt(value);
     if (skill !== undefined) {
-      void composerSkills.runSkill(skill, withoutSkills(value), selectedAttachments);
+      handOverSkill(skill, withoutSkills(value), selectedAttachments);
       return;
     }
     const trimmed = value.trim();
@@ -246,10 +227,36 @@ export function LandingView() {
     }
     generatePlain(trimmed, selectedAttachments);
   };
-  /** Agent mode carries on in the Agent's workspace, which reads the request there. */
+  /**
+   * A skill goes to the Agent canvas with its options, to be planned and made there. What it
+   * still lacks is told here first, so nothing is handed over, and no empty project made,
+   * until it can be planned.
+   */
+  const handOverSkill = (
+    skill: LandingSkill,
+    brief: string,
+    selectedAttachments: readonly AgentChatAttachment[],
+  ): void => {
+    if (!isAuthenticated) {
+      // Signing in comes first; the pill and the brief stay, so sending again works.
+      openAuthModal();
+      return;
+    }
+    const missing = composerSkills.missingForSkill(skill, brief, selectedAttachments);
+    if (missing !== null) {
+      notify(missing, 'error');
+      return;
+    }
+    openAgent(brief, selectedAttachments, { id: skill.id, choices: skillChoices });
+  };
+  /**
+   * Agent mode, and a skill picked here, carry on in the Agent's workspace, which reads the
+   * request there.
+   */
   const openAgent = (
     trimmed: string,
     selectedAttachments: readonly AgentChatAttachment[],
+    skill?: AgentRequestSkill,
   ): void => {
     if (!isAuthenticated) {
       // The request stays in the composer, so sending again after signing in works.
@@ -265,6 +272,7 @@ export function LandingView() {
         ),
         // The model, quality and sharpness chosen here go along with the request.
         { model, resolution, quality },
+        skill,
       ),
     });
   };
@@ -360,15 +368,13 @@ export function LandingView() {
                 ariaLabel="首页创作提示词"
                 submitLabel={
                   activeSkill !== undefined
-                    ? `用「${activeSkill.label}」开始生成`
+                    ? `用「${activeSkill.label}」开始规划`
                     : agentMode
                       ? '交给 Agent 开始创作'
                       : '带着提示词开始创作'
                 }
                 submitContent={
-                  planningSkill ? (
-                    <LoaderCircle aria-hidden="true" className="spin" />
-                  ) : agentMode ? undefined : (
+                  agentMode ? undefined : (
                     <GenerationSubmitCost
                       count={activeForm?.outputs.length ?? count}
                       model={model}
@@ -388,7 +394,6 @@ export function LandingView() {
                     />
                   )
                 }
-                disabled={planningSkill}
                 minRows={1}
                 maxRows={4}
                 allowFileUpload
@@ -477,7 +482,6 @@ export function LandingView() {
         onValueChange={setPrompt}
         onSubmit={() => submitPrompt(prompt, attachments)}
         placeholder={placeholder}
-        disabled={planningSkill}
       />
       <LandingFooter />
       <ImageDetailModal

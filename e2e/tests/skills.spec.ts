@@ -4,7 +4,7 @@ import { SKILLS_STATE } from '../playwright.config';
 
 test.use({ storageState: SKILLS_STATE });
 
-test('runs a skill from one line in the composer, then redraws wrong text by itself', async ({
+test('hands a skill picked on the home page to the Agent canvas, which plans it, asks first, then redraws wrong text by itself', async ({
   page,
 }) => {
   await page.goto('/');
@@ -20,16 +20,23 @@ test('runs a skill from one line in the composer, then redraws wrong text by its
   await page.keyboard.type('端到端错字流程，下载应用、填写手机号');
   await page.keyboard.press('Enter');
 
-  // The skill opens its own session and makes a vertical and a horizontal image, each
-  // from a prompt the server planned with the title quoted exactly.
-  await expect(page).toHaveURL(/\/generate\?session=/);
-  const prompts = page.locator('.session-batch__prompt');
-  await expect(prompts.filter({ hasText: '“端到端错字流程”' })).toHaveCount(2, {
-    timeout: 30_000,
-  });
+  // The skill carries on in a new project on the Agent canvas. The server plans a vertical
+  // and a horizontal image, each with the title quoted exactly, and nothing is made before
+  // the plan is confirmed.
+  await expect(page).toHaveURL(/\/agent\?session=/);
+  await expect(page.getByText('使用技能「信息图」')).toBeVisible();
+  const plan = page.getByRole('region', { name: '待确认的方案' });
+  await expect(plan).toContainText('端到端错字流程');
+  await plan.getByRole('button', { name: '开始生成' }).click();
 
-  // The mock vision model misreads text containing 错字, so each image is redrawn once.
-  await expect(prompts.filter({ hasText: '请只修改图中的文字' })).toHaveCount(2, {
+  await expect(
+    page.getByRole('button', { name: /^画布图片：(?!请只修改).*“端到端错字流程”/ }),
+  ).toHaveCount(2, { timeout: 30_000 });
+
+  // The mock vision model misreads text containing 错字, so each image is redrawn once, and
+  // the conversation says so under the request.
+  await expect(page.getByRole('button', { name: /^画布图片：请只修改图中的文字/ })).toHaveCount(2, {
     timeout: 60_000,
   });
+  await expect(page.getByText(/的文字有误，正在自动重画。/)).toHaveCount(2);
 });

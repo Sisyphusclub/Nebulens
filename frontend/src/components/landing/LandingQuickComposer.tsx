@@ -17,18 +17,16 @@ export function LandingQuickComposer({
   onValueChange,
   onSubmit,
   placeholder,
-  disabled,
 }: {
   anchor: RefObject<HTMLElement | null>;
   value: string;
   onValueChange: (value: string) => void;
   onSubmit: () => void;
   placeholder: string;
-  disabled: boolean;
 }) {
   const heroAway = useOutOfView(anchor);
   const [writing, setWriting] = useState(false);
-  const ready = !disabled && value.trim() !== '';
+  const ready = value.trim() !== '';
   const send = (event: FormEvent): void => {
     event.preventDefault();
     if (ready) onSubmit();
@@ -61,7 +59,6 @@ export function LandingQuickComposer({
             onKeyDown={sendOnEnter}
             placeholder={placeholder}
             aria-label="快速创作提示词"
-            disabled={disabled}
           />
           <Button
             type="submit"

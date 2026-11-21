@@ -28,6 +28,7 @@ import {
 } from '@/data/composerSkills';
 import {
   addAgentTurn,
+  getAgentConversations,
   updateAgentTurn,
   useAgentConversation,
   type AgentTurn,
@@ -140,6 +141,12 @@ export function AgentView() {
   const executionRef = useRef(execution);
   executionRef.current = execution;
   const [prompt, setPrompt] = useState('');
+  /**
+   * Whether the composer holds nothing, as last drawn. A request that could not be planned
+   * goes back into it only then, so nothing typed or attached since is written over.
+   */
+  const composerEmpty = useRef(true);
+  composerEmpty.current = prompt.trim() === '' && upload.selectedFiles.length === 0;
   const [selection, setSelection] = useState<string[]>([]);
   const [detail, setDetail] = useState<HistoryEntry | null>(null);
   const [focus, setFocus] = useState<CanvasFocus | null>(null);
@@ -429,7 +436,8 @@ export function AgentView() {
 
   /**
    * Sends a request. A skill named in it runs with `choices`, given when it was picked on
-   * another page; otherwise with the choices picked in the composer.
+   * another page; otherwise with the choices picked in the composer. A skill that cannot be
+   * planned comes back into the composer as it was sent, so what it lacked can be added.
    */
   const startTurn = async (
     text: string,
@@ -472,6 +480,9 @@ export function AgentView() {
       ...(currentUserId === null ? {} : { userId: currentUserId }),
     });
     planningTurn.current = target;
+    // Read before the composer is cleared, which sets its choices back to the defaults.
+    const sentChoices = choices ?? composerSkills.skillChoices;
+    const pickedKeys = selection;
     setPrompt('');
     setSelection([]);
     const uploaded = upload.selectedFiles.map((item) => item.file);
@@ -498,8 +509,20 @@ export function AgentView() {
       size: file.size,
       file,
     }));
-    if (skill !== undefined) await composerSkills.runSkill(skill, brief, attachments, choices);
-    else await composerSkills.runAgent(brief, attachments);
+    if (skill === undefined) {
+      await composerSkills.runAgent(brief, attachments);
+      return;
+    }
+    if (await composerSkills.runSkill(skill, brief, attachments, sentChoices)) return;
+    // The conversation says why it could not be planned. The request goes back into the
+    // composer, so what it lacked can be added and it sent again: not when it was stopped,
+    // nor over anything typed or attached in the meantime.
+    const turn = getAgentConversations()[sessionId]?.find((item) => item.id === turnId);
+    if (turn?.status !== 'failed' || !composerEmpty.current) return;
+    composerSkills.restore(trimmed, sentChoices);
+    // The pictures attached to it come back; those picked on the canvas are picked again.
+    upload.selectFiles([...extraFiles, ...uploaded]);
+    setSelection((current) => (current.length === 0 ? pickedKeys : current));
   };
   const startTurnRef = useRef(startTurn);
   startTurnRef.current = startTurn;

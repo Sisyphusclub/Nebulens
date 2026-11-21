@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type * as ImagesApi from '@/services/api/imagesApi';
+
 const generation = vi.hoisted(() => ({
   generate: vi.fn(),
   cancel: vi.fn(),
@@ -141,6 +143,13 @@ vi.mock('@/services/api/skillsApi', () => ({
   planFreely: skillMocks.planFreely,
 }));
 
+// A skill's pictures are uploaded once, before it is planned; each comes back with an id.
+const imageMocks = vi.hoisted(() => ({ uploadReferenceImages: vi.fn() }));
+vi.mock('@/services/api/imagesApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof ImagesApi>()),
+  uploadReferenceImages: imageMocks.uploadReferenceImages,
+}));
+
 vi.mock('@/hooks/useImageHistory', () => ({
   useImageHistory: () => ({
     records: [],
@@ -189,6 +198,7 @@ import {
   resetGenerationSessionsForTests,
 } from '@/hooks/useGenerationSessions';
 import { resetProjectSyncForTests } from '@/hooks/useProjectSync';
+import { ImageApiError } from '@/services/api/httpClient';
 
 /** Less common skills are not on the Discover page; they are picked by typing "/". */
 async function pickSkillBySlash(user: ReturnType<typeof userEvent.setup>, label: string) {
@@ -235,6 +245,52 @@ const SKILL_FORMS = [
     referenceLabel: '商品图',
     fields: [{ id: 'scene', label: '新背景', kind: 'text', required: true, maxLength: 40 }],
     outputs: [{ id: 'front', label: '原角度' }],
+  },
+  {
+    // Two things it must be told: the home page checks only that something is written, and
+    // the server reads the brief for both.
+    id: 'report',
+    label: '汇报封面',
+    description: '填主题和章节，一次出封面、目录页和章节过渡页',
+    reference: 'none',
+    fields: [
+      {
+        id: 'title',
+        label: '汇报主题',
+        kind: 'text',
+        required: true,
+        maxLength: 20,
+        placeholder: '如：2026 年度经营汇报',
+      },
+      {
+        id: 'sections',
+        label: '章节',
+        kind: 'list',
+        required: true,
+        maxItems: 5,
+        maxLength: 12,
+        placeholder: '如：市场拓展',
+      },
+      {
+        id: 'owner',
+        label: '部门或汇报人',
+        kind: 'text',
+        maxLength: 16,
+        placeholder: '如：战略策划团队',
+      },
+      {
+        id: 'style',
+        label: '风格',
+        kind: 'choice',
+        options: ['科技蓝', '商务深色', '简约白'],
+        defaultValue: '科技蓝',
+      },
+    ],
+    outputs: [
+      { id: 'cover', label: '封面' },
+      { id: 'contents', label: '目录页' },
+      { id: 'divider', label: '章节过渡页' },
+    ],
   },
 ];
 
@@ -320,6 +376,16 @@ beforeEach(() => {
   authMocks.isLoading = false;
   historyMocks.batches = [];
   skillMocks.fetchSkillForms.mockResolvedValue(SKILL_FORMS);
+  imageMocks.uploadReferenceImages.mockImplementation((files: File[]) =>
+    Promise.resolve(
+      files.map((file, index) => ({
+        id: `ref-${index}`,
+        filename: file.name,
+        mime: file.type,
+        size: file.size,
+      })),
+    ),
+  );
   recommendationMocks.items = [];
   showcaseMocks.items = [];
   generation.generate.mockResolvedValue({
@@ -577,6 +643,148 @@ describe('React application routes', () => {
     // The set is laid out on the canvas, and nothing goes to the generate page.
     expect(await screen.findAllByRole('button', { name: /^画布图片：/ })).toHaveLength(2);
     expect(screen.getByLabelText('当前路由')).not.toHaveTextContent('/generate');
+  });
+
+  it('hands a skill over with the product photo, model, sharpness and quality picked on the home page', async () => {
+    const user = userEvent.setup();
+    skillMocks.planSkill.mockResolvedValueOnce({
+      title: '电商主图 · 山川绿茶',
+      outputs: [
+        { id: 'main', label: '主图', aspect: '1:1', prompt: '山川绿茶主图，商品保持原样' },
+        { id: 'points', label: '卖点图', aspect: '3:4', prompt: '山川绿茶卖点图，列出“高山云雾”' },
+      ],
+    });
+    generation.generate.mockImplementation((options: { prompt: string; aspectRatio: string }) => {
+      const batchId = `photo-${options.aspectRatio}`;
+      return Promise.resolve({
+        batchId,
+        aspectRatio: options.aspectRatio,
+        generationMode: 'image-to-image',
+        entries: [
+          {
+            record: {
+              id: `${batchId}.png`,
+              batchId,
+              createdAt: '2026-11-21T08:00:00.000Z',
+              prompt: options.prompt,
+              model: 'gpt-image-2.5-sunburst',
+              aspectRatio: options.aspectRatio,
+              width: 1024,
+              height: 1024,
+              count: 1,
+              resolution: '2k',
+              isPublic: false,
+            },
+            imageUrl: `/${batchId}.png`,
+          },
+        ],
+      });
+    });
+    const photo = new File(['tea'], 'tea.png', { type: 'image/png' });
+    const { container } = renderRoute('/');
+
+    await user.click(await screen.findByRole('button', { name: '添加参考图' }));
+    await user.upload(container.querySelector<HTMLInputElement>('input[type="file"]')!, photo);
+    await pickSkillBySlash(user, '电商主图');
+    await screen.findByRole('group', { name: '技能：电商主图' });
+    await user.type(screen.getByRole('textbox', { name: '首页创作提示词' }), '山川绿茶，高山云雾');
+    await user.click(screen.getByRole('button', { name: '选择模型' }));
+    await user.click(screen.getByRole('menuitemradio', { name: 'gpt-image-2.5-sunburst' }));
+    await user.click(screen.getByRole('button', { name: '自定义生成参数' }));
+    await user.click(
+      within(screen.getByRole('group', { name: '质量' })).getByRole('menuitemradio', {
+        name: '精细',
+      }),
+    );
+    await user.click(
+      within(screen.getByRole('group', { name: '清晰度' })).getByRole('menuitemradio', {
+        name: '2K',
+      }),
+    );
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: '用「电商主图」开始规划' }));
+
+    // The photo goes with the skill: uploaded once, and the plan is made knowing of it.
+    const plan = await screen.findByRole('region', { name: '待确认的方案' });
+    expect(imageMocks.uploadReferenceImages).toHaveBeenCalledWith([photo]);
+    expect(skillMocks.planSkill).toHaveBeenCalledWith('ecommerce', {
+      brief: '山川绿茶，高山云雾',
+      values: {},
+      hasReference: true,
+    });
+    // Priced with the settings picked there: two pictures at 2K on sunburst, 4 credits each.
+    expect(plan).toHaveTextContent('2 张 · 预计 8 积分');
+    await user.click(within(plan).getByRole('button', { name: '开始生成' }));
+
+    await waitFor(() => expect(generation.generate).toHaveBeenCalledTimes(2));
+    expect(
+      generation.generate.mock.calls.map(([options]) => {
+        const { model, resolution, quality, referenceIds } = options as {
+          model: string;
+          resolution: string;
+          quality: string;
+          referenceIds: string[];
+        };
+        return [model, resolution, quality, referenceIds];
+      }),
+    ).toEqual([
+      ['gpt-image-2.5-sunburst', '2k', 'high', ['ref-0']],
+      ['gpt-image-2.5-sunburst', '2k', 'high', ['ref-0']],
+    ]);
+  });
+
+  it('puts a skill that cannot be planned back into the canvas composer, so the brief can be finished and sent again', async () => {
+    const user = userEvent.setup();
+    // The server reads the brief for both things the skill must be told; only one is there.
+    skillMocks.planSkill
+      .mockRejectedValueOnce(new ImageApiError(400, 'BAD_REQUEST', '请在描述里写上章节。'))
+      .mockResolvedValueOnce({
+        title: '汇报封面 · 2026 年度经营汇报',
+        outputs: [
+          { id: 'cover', label: '封面', aspect: '16:9', prompt: '2026 年度经营汇报封面' },
+          { id: 'contents', label: '目录页', aspect: '16:9', prompt: '目录页，列出“市场拓展”' },
+        ],
+      });
+    renderRoute('/');
+
+    await pickSkillBySlash(user, '汇报封面');
+    const homeBar = await screen.findByRole('group', { name: '技能：汇报封面' });
+    await user.click(await within(homeBar).findByRole('button', { name: '风格' }));
+    await user.click(screen.getByRole('menuitemradio', { name: '商务深色' }));
+    // Only the subject: something is written, so the home page hands it over.
+    await user.type(screen.getByRole('textbox', { name: '首页创作提示词' }), '2026 年度经营汇报');
+    await user.click(screen.getByRole('button', { name: '用「汇报封面」开始规划' }));
+
+    // The canvas tells why in the conversation...
+    const error = await screen.findByText('请在描述里写上章节。');
+    expect(error.closest('.agent-step')).toHaveAttribute('data-state', 'error');
+    await waitFor(() =>
+      expect(screen.getByLabelText('当前路由')).toHaveTextContent('/agent?session='),
+    );
+    expect(skillMocks.planSkill).toHaveBeenCalledWith('report', {
+      brief: '2026 年度经营汇报',
+      values: { style: '商务深色' },
+      hasReference: false,
+    });
+    // ...and the request is back in its composer as it was sent, its style still picked.
+    const editor = screen.getByRole('textbox', { name: 'Agent 提示词' });
+    await waitFor(() => expect(editor).toHaveTextContent('2026 年度经营汇报'));
+    expect(editor).toHaveTextContent('汇报封面');
+    const bar = screen.getByRole('group', { name: '技能：汇报封面' });
+    expect(within(bar).getByRole('button', { name: '风格' })).toHaveTextContent('商务深色');
+
+    // Written after the subject, where a click on the composer's empty space puts the caret.
+    await user.click(document.querySelector('.agent-composer .agent-chat-input__surface')!);
+    await user.keyboard('，市场拓展、产品进展');
+    await user.click(screen.getByRole('button', { name: '用「汇报封面」开始规划' }));
+
+    expect(await screen.findByRole('region', { name: '待确认的方案' })).toBeInTheDocument();
+    expect(skillMocks.planSkill).toHaveBeenCalledTimes(2);
+    expect(skillMocks.planSkill).toHaveBeenLastCalledWith('report', {
+      brief: '2026 年度经营汇报，市场拓展、产品进展',
+      values: { style: '商务深色' },
+      hasReference: false,
+    });
   });
 
   it('starts in Agent mode: the server picks the skill, then its images are planned and made', async () => {

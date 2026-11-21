@@ -186,6 +186,19 @@ async function send(user: ReturnType<typeof userEvent.setup>, text: string) {
   await user.click(screen.getByRole('button', { name: '发送给 Agent' }));
 }
 
+/** Types after what the composer holds, where a click on its empty space puts the caret. */
+async function typeAtEnd(user: ReturnType<typeof userEvent.setup>, text: string) {
+  await user.click(document.querySelector('.agent-composer .agent-chat-input__surface')!);
+  await user.keyboard(text);
+}
+
+/** Picks a skill from the composer's skill library; its card heads the composer. */
+async function pickSkill(user: ReturnType<typeof userEvent.setup>, label: string) {
+  await user.click(screen.getByRole('button', { name: '技能库' }));
+  await user.click(await screen.findByRole('menuitem', { name: new RegExp(label) }));
+  return screen.findByRole('group', { name: `技能：${label}` });
+}
+
 function historyBatch(
   batchId: string,
   id: string,
@@ -513,6 +526,116 @@ it('tells in the conversation when a request cannot be planned, and sends it aga
   await user.click(screen.getByRole('button', { name: '重新发送' }));
   expect(await screen.findByRole('region', { name: '待确认的方案' })).toBeInTheDocument();
   expect(screen.getAllByRole('list', { name: 'Agent 的步骤' })).toHaveLength(2);
+});
+
+it('puts a skill whose planning fails back into the composer, with its words, choices and photo', async () => {
+  const user = userEvent.setup();
+  skills.fetchSkillForms.mockResolvedValue([ECOMMERCE_FORM]);
+  skills.planSkill
+    .mockRejectedValueOnce(new Error('无法连接到服务器，请检查网络或稍后重试。'))
+    .mockResolvedValueOnce({
+      title: '电商主图 · 山川绿茶',
+      outputs: [{ id: 'main', label: '主图', aspect: '1:1', prompt: '山川绿茶主图' }],
+    });
+  const photo = new File(['photo'], 'tea.png', { type: 'image/png' });
+  const { container } = renderAgent();
+  const editor = screen.getByRole('textbox', { name: 'Agent 提示词' });
+
+  const bar = await pickSkill(user, '电商主图');
+  await user.click(await within(bar).findByRole('button', { name: '风格' }));
+  await user.click(screen.getByRole('menuitemradio', { name: '节日促销' }));
+  await user.upload(container.querySelector<HTMLInputElement>('input[type="file"]')!, photo);
+  await typeAtEnd(user, '山川绿茶');
+  await user.click(screen.getByRole('button', { name: '用「电商主图」开始规划' }));
+
+  const error = await screen.findByText('无法连接到服务器，请检查网络或稍后重试。');
+  expect(error.closest('.agent-step')).toHaveAttribute('data-state', 'error');
+  expect(images.uploadReferenceImages).toHaveBeenCalledWith([photo]);
+  expect(skills.planSkill).toHaveBeenCalledWith('ecommerce', {
+    brief: '山川绿茶',
+    values: { style: '节日促销' },
+    hasReference: true,
+  });
+  // The request is back as it was sent: its words, the choice picked for it, and its photo.
+  await waitFor(() => expect(editor).toHaveTextContent('山川绿茶'));
+  expect(editor).toHaveTextContent('电商主图');
+  expect(
+    within(screen.getByRole('group', { name: '技能：电商主图' })).getByRole('button', {
+      name: '风格',
+    }),
+  ).toHaveTextContent('节日促销');
+  expect(screen.getByText('参考图 1/14')).toBeInTheDocument();
+  // The failed request stays in the conversation, with its reason and a way to send it again.
+  expect(screen.getByRole('button', { name: '重新发送' })).toBeInTheDocument();
+
+  await typeAtEnd(user, '，高山云雾');
+  await user.click(screen.getByRole('button', { name: '用「电商主图」开始规划' }));
+
+  expect(await screen.findByRole('region', { name: '待确认的方案' })).toBeInTheDocument();
+  expect(skills.planSkill).toHaveBeenCalledTimes(2);
+  expect(skills.planSkill).toHaveBeenLastCalledWith('ecommerce', {
+    brief: '山川绿茶，高山云雾',
+    values: { style: '节日促销' },
+    hasReference: true,
+  });
+  expect(images.uploadReferenceImages).toHaveBeenLastCalledWith([photo]);
+});
+
+it('leaves what was typed while a skill was planned, when the skill then fails', async () => {
+  const user = userEvent.setup();
+  skills.fetchSkillForms.mockResolvedValue([ECOMMERCE_FORM]);
+  let rejectPlan!: (error: Error) => void;
+  skills.planSkill.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      rejectPlan = reject;
+    }),
+  );
+  renderAgent();
+  const editor = screen.getByRole('textbox', { name: 'Agent 提示词' });
+  await pickSkill(user, '电商主图');
+  await typeAtEnd(user, '山川绿茶');
+  await user.click(screen.getByRole('button', { name: '用「电商主图」开始规划' }));
+  await screen.findByRole('button', { name: '停止生成' });
+
+  await typeAtEnd(user, '雨夜的未来城市');
+  await act(async () => {
+    rejectPlan(new Error('无法连接到服务器，请检查网络或稍后重试。'));
+    await Promise.resolve();
+  });
+
+  expect(await screen.findByText('无法连接到服务器，请检查网络或稍后重试。')).toBeInTheDocument();
+  await screen.findByRole('button', { name: '发送给 Agent' });
+  expect(editor).toHaveTextContent('雨夜的未来城市');
+  expect(editor).not.toHaveTextContent('山川绿茶');
+  expect(screen.queryByRole('group', { name: '技能：电商主图' })).not.toBeInTheDocument();
+});
+
+it('keeps a skill stopped while it was planned out of the composer, though it then fails', async () => {
+  const user = userEvent.setup();
+  skills.fetchSkillForms.mockResolvedValue([ECOMMERCE_FORM]);
+  let rejectPlan!: (error: Error) => void;
+  skills.planSkill.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      rejectPlan = reject;
+    }),
+  );
+  renderAgent();
+  const editor = screen.getByRole('textbox', { name: 'Agent 提示词' });
+  await pickSkill(user, '电商主图');
+  await typeAtEnd(user, '山川绿茶');
+  await user.click(screen.getByRole('button', { name: '用「电商主图」开始规划' }));
+
+  await user.click(await screen.findByRole('button', { name: '停止生成' }));
+  expect(await screen.findByText('已取消')).toBeInTheDocument();
+  await act(async () => {
+    rejectPlan(new Error('无法连接到服务器，请检查网络或稍后重试。'));
+    await Promise.resolve();
+  });
+
+  await screen.findByRole('button', { name: '发送给 Agent' });
+  expect(editor).not.toHaveTextContent('山川绿茶');
+  expect(screen.queryByRole('group', { name: '技能：电商主图' })).not.toBeInTheDocument();
+  expect(screen.queryByText('无法连接到服务器，请检查网络或稍后重试。')).not.toBeInTheDocument();
 });
 
 it('starts on a request sent from another page, in the session it came from', async () => {

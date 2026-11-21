@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { AgentChatAttachment } from '@/components/premium/agent-chat-input/types';
 import {
@@ -73,10 +73,12 @@ export function useSkillMode({ prompt, setPrompt }: UseSkillModeOptions) {
   const [skillForms, setSkillForms] = useState<SkillForm[] | null>(null);
   const [skillFormsError, setSkillFormsError] = useState<string | null>(null);
   const [skillChoices, setSkillChoices] = useState<Record<string, string>>({});
+  /** The choices a request put back in the composer was sent with, kept for its skill. */
+  const restoredChoices = useRef<{ skillId: string; choices: Record<string, string> } | null>(null);
   const activeSkillId = activeSkill?.id;
   const activeForm = skillForms?.find((form) => form.id === activeSkillId);
 
-  // Forms load the first time a skill is picked; each skill starts from its default choices.
+  // Forms load the first time a skill is picked.
   useEffect(() => {
     if (activeSkillId === undefined || skillForms !== null) return;
     let cancelled = false;
@@ -91,11 +93,31 @@ export function useSkillMode({ prompt, setPrompt }: UseSkillModeOptions) {
       cancelled = true;
     };
   }, [activeSkillId, skillForms]);
-  useEffect(() => setSkillChoices({}), [activeSkillId]);
+  // Each skill starts from its default choices; one put back with a request (see restore)
+  // starts from the choices it was sent with.
+  useEffect(() => {
+    const restored = restoredChoices.current;
+    restoredChoices.current = null;
+    setSkillChoices(
+      restored !== null && restored.skillId === activeSkillId ? restored.choices : {},
+    );
+  }, [activeSkillId]);
 
   /** Puts the skill's pill in front of whatever is typed, like picking it from the + menu. */
   const selectSkill = (skill: LandingSkill): void => {
     setPrompt(`/${skill.label} ${withoutSkills(prompt)}`);
+  };
+  /**
+   * Puts a request back in the composer: `text` with its skill's pill, and `choices` on that
+   * skill again once the pill makes it active. It reads nothing from the render it came from,
+   * so it can be called once that render is gone, such as after a run that failed.
+   */
+  const restore = (text: string, choices: Record<string, string>): void => {
+    const skill = skillInPrompt(text);
+    restoredChoices.current = skill === undefined ? null : { skillId: skill.id, choices };
+    setPrompt(text);
+    // Also set now, for a skill already active, whose choices nothing would reset.
+    if (skill !== undefined) setSkillChoices(choices);
   };
   const exitSkill = (): void => setPrompt(withoutSkills(prompt));
   const setSkillChoice = (fieldId: string, value: string): void =>
@@ -132,6 +154,7 @@ export function useSkillMode({ prompt, setPrompt }: UseSkillModeOptions) {
     setSkillChoice,
     selectSkill,
     exitSkill,
+    restore,
     loadForms,
     missingForSkill,
   };
@@ -226,13 +249,15 @@ export function useComposerSkills({
    * Skill mode: runs the skill in the pill with the brief typed after it, and with the choices
    * picked in the composer, unless the skill was picked elsewhere with its own. The skill's
    * form is read when it is needed, so a run never waits on the pill having loaded it.
+   * Resolves to true once the plan came back and was started; to false when it could not be,
+   * after the failure is reported.
    */
   const runSkill = async (
     skill: LandingSkill,
     brief: string,
     attachments: readonly AgentChatAttachment[],
     choices: Record<string, string> = skillChoices,
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     // A skill is written for one image, its own; the rest stay out of it.
     const referenceFiles = attachedFiles(attachments).slice(0, 1);
     setPlanning(true);
@@ -241,16 +266,18 @@ export function useComposerSkills({
       const form = forms.find((candidate) => candidate.id === skill.id);
       if (form === undefined) {
         fail(unavailable(skill));
-        return;
+        return false;
       }
       const missing = missingSkillInput(form, brief, referenceFiles.length > 0);
       if (missing !== null) {
         fail(missing);
-        return;
+        return false;
       }
       await planAndStart(skill, form, brief, referenceFiles, choices);
+      return true;
     } catch (err) {
       fail(err instanceof Error ? err.message : '技能启动失败，请稍后重试。');
+      return false;
     } finally {
       setPlanning(false);
     }

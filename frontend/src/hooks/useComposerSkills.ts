@@ -115,6 +115,9 @@ export function useSkillMode({ prompt, setPrompt }: UseSkillModeOptions) {
   const restore = (text: string, choices: Record<string, string>): void => {
     const skill = skillInPrompt(text);
     restoredChoices.current = skill === undefined ? null : { skillId: skill.id, choices };
+    // Set with the text, so the first render of the skill card already shows these choices
+    // instead of flashing the defaults until the effect above applies them.
+    if (skill !== undefined) setSkillChoices(choices);
     setPrompt(text);
   };
   const exitSkill = (): void => setPrompt(withoutSkills(prompt));

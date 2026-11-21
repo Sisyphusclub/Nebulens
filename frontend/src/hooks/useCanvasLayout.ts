@@ -1,7 +1,12 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { createExternalStore } from '@/lib/externalStore';
-import { reconcilePositions, type LastPlaced, type Point } from '@/utils/canvasLayout';
+import {
+  reconcilePositions,
+  type LastPlaced,
+  type Point,
+  type ReconcileInput,
+} from '@/utils/canvasLayout';
 import type { FeedItem } from '@/utils/generationFeed';
 import { isRecord } from '@/utils/narrowing';
 
@@ -90,6 +95,26 @@ export function replaceCanvasLayout(sessionId: string, positions: Positions | nu
   appliedLayouts.set((count) => count + 1);
 }
 
+/**
+ * Gives pictures made in place of others the places those had on a session's board, from each
+ * key to the one taking it over, so a batch made again, on the canvas or on the generate page,
+ * is drawn where the batch it replaces was. One that has a place already keeps it, and an open
+ * board takes the new places up at once.
+ */
+export function passCanvasPlaces(sessionId: string, heirs: Readonly<Record<string, string>>): void {
+  const positions = getCanvasLayout(sessionId);
+  let next: Record<string, Point> | null = null;
+  for (const [key, heir] of Object.entries(heirs)) {
+    const point = positions[key];
+    if (point === undefined || positions[heir] !== undefined) continue;
+    next ??= { ...positions };
+    next[heir] = point;
+  }
+  if (next === null) return;
+  saveLayout(sessionId, next);
+  appliedLayouts.set((count) => count + 1);
+}
+
 export const CANVAS_SPREAD_STORAGE_KEY = 'nebulens.canvas-spread.v1';
 /** How many boards are remembered as spread; older ones are forgotten first. */
 const SPREAD_MEMORY = 500;
@@ -141,12 +166,15 @@ export function useCanvasLayout({
   sessionId,
   feed,
   run,
+  groups,
   enabled,
 }: {
   sessionId: string | null;
   feed: readonly FeedItem[];
   /** The request new pictures belong to. */
   run: string | null;
+  /** The sets on the board; a picture that joins one later goes where it ends. */
+  groups?: ReconcileInput['groups'];
   /** False while the feed may still hold another session's pictures. */
   enabled: boolean;
 }) {
@@ -187,6 +215,7 @@ export function useCanvasLayout({
       positions: current.positions,
       lastPlaced: current.lastPlaced,
       run,
+      ...(groups === undefined ? {} : { groups }),
     });
     current.previous = feed;
     current.lastPlaced = result.lastPlaced;
@@ -198,7 +227,7 @@ export function useCanvasLayout({
     if (result.placed.length > 0) {
       setPlaced((last) => ({ keys: result.placed, serial: last.serial + 1 }));
     }
-  }, [applied, enabled, feed, run, sessionId]);
+  }, [applied, enabled, feed, groups, run, sessionId]);
 
   /** Moves pictures to new places, as after a drag or tidying. */
   const move = useCallback((updates: Readonly<Record<string, Point>>) => {

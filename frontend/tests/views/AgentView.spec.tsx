@@ -100,11 +100,12 @@ import {
   AGENT_CONVERSATIONS_STORAGE_KEY,
   resetAgentConversationsForTests,
 } from '@/hooks/useAgentConversation';
-import { replaceCanvasLayout } from '@/hooks/useCanvasLayout';
+import { markBoardSpread, replaceCanvasLayout } from '@/hooks/useCanvasLayout';
 import {
   attachGenerationBatch,
   createGenerationSession,
   resetGenerationSessionsForTests,
+  upsertGenerationTask,
 } from '@/hooks/useGenerationSessions';
 import { resetProjectSyncForTests } from '@/hooks/useProjectSync';
 import { agentRequestState } from '@/utils/agentRequest';
@@ -1143,6 +1144,127 @@ it('makes room once for the sets of a board laid out before sets were framed', a
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   expect(again.style.top).toBe('344px');
+});
+
+it('puts a text fix made on the generate page where its set ends when the canvas opens', async () => {
+  const session = createGenerationSession('山川茶事');
+  historyMocks.batches = [
+    historyBatch('batch-1', 'poster.png', '第一套主图'),
+    historyBatch('batch-2', 'square.png', '第一套方图'),
+    historyBatch('batch-3', 'later.png', '第二套主图'),
+    historyBatch('fix-batch', 'fix.png', '请只修改图中的文字'),
+  ];
+  historyMocks.batches.forEach((batch) => {
+    const { batchId, prompt } = batch as { batchId: string; prompt: string };
+    attachGenerationBatch(session.id, batchId, prompt);
+  });
+  const settingsOf = (index: number) =>
+    (historyMocks.batches[index] as { settings: object }).settings as never;
+  const done = {
+    references: [],
+    status: 'done' as const,
+    failed: 0,
+    notes: [],
+    userId: 'user-a',
+  };
+  addAgentTurn(session.id, {
+    ...done,
+    id: 'turn-1',
+    createdAt: '2026-11-16T08:00:00.000Z',
+    brief: '第一套',
+    planTitle: '第一套',
+    plan: {
+      skillLabel: '第一套',
+      steps: [
+        { label: '主图', settings: settingsOf(0) },
+        { label: '方图', settings: settingsOf(1) },
+      ],
+    },
+    started: 2,
+    batchIds: ['batch-1', 'batch-2'],
+    batchLabels: { 'batch-1': '主图', 'batch-2': '方图' },
+    // Fixed on the generate page while the canvas was closed.
+    redraws: { 'fix-batch': 'square.png' },
+  });
+  addAgentTurn(session.id, {
+    ...done,
+    id: 'turn-2',
+    createdAt: '2026-11-16T08:05:00.000Z',
+    brief: '第二套',
+    planTitle: '第二套',
+    plan: { skillLabel: '第二套', steps: [{ label: '主图', settings: settingsOf(2) }] },
+    started: 1,
+    batchIds: ['batch-3'],
+    batchLabels: { 'batch-3': '主图' },
+  });
+  replaceCanvasLayout(session.id, {
+    'poster.png': { x: 0, y: 0 },
+    'square.png': { x: 344, y: 0 },
+    'later.png': { x: 0, y: 464 },
+  });
+  markBoardSpread(session.id);
+
+  renderAgent(`/agent?session=${session.id}`);
+
+  // Beside the set it fixes, not under the set made after it.
+  const fix = await screen.findByRole('button', { name: /^画布图片：请只修改图中的文字/ });
+  await waitFor(() => expect([fix.style.left, fix.style.top]).toEqual(['688px', '0px']));
+});
+
+it('draws a failed piece retried on the canvas where its card was, as part of its set', async () => {
+  const user = userEvent.setup();
+  const session = createGenerationSession('雨夜城市');
+  const [poster, square] = PLAN.outputs.map((output) => output.prompt) as [string, string];
+  historyMocks.batches = [historyBatch('batch-1', 'poster.png', poster)];
+  attachGenerationBatch(session.id, 'batch-1', poster);
+  const squareSettings = {
+    ...(historyMocks.batches[0] as { settings: object }).settings,
+    prompt: square,
+  } as never;
+  attachGenerationBatch(session.id, 'pending-failed', square);
+  upsertGenerationTask(session.id, {
+    id: 'pending-failed',
+    createdAt: '2026-11-16T08:00:30.000Z',
+    settings: squareSettings,
+    error: '上游超时',
+  });
+  addAgentTurn(session.id, {
+    id: 'turn-1',
+    createdAt: '2026-11-16T08:00:00.000Z',
+    brief: '雨夜的未来城市，做两张',
+    references: [],
+    status: 'done',
+    planTitle: '雨夜城市',
+    plan: {
+      skillLabel: '雨夜城市',
+      steps: [
+        {
+          label: '主视觉',
+          settings: (historyMocks.batches[0] as { settings: object }).settings as never,
+        },
+        { label: '方图', settings: squareSettings },
+      ],
+    },
+    started: 2,
+    failed: 1,
+    batchIds: ['batch-1'],
+    batchLabels: { 'batch-1': '主视觉' },
+    notes: [],
+    userId: 'user-a',
+  });
+  replaceCanvasLayout(session.id, {
+    'poster.png': { x: 0, y: 0 },
+    'pending-failed#0': { x: 344, y: 0 },
+  });
+  markBoardSpread(session.id);
+  renderAgent(`/agent?session=${session.id}`);
+  expect(await screen.findByText('生成了 1 张图，1 张失败')).toBeInTheDocument();
+
+  await user.click(await screen.findByRole('button', { name: '重试' }));
+
+  const made = await screen.findByRole('button', { name: new RegExp(`^画布图片：${square}`) });
+  expect([made.style.left, made.style.top]).toEqual(['344px', '0px']);
+  expect(await screen.findByText('生成了 2 张图')).toBeInTheDocument();
 });
 
 it('frames the card of a piece that failed with the set it was planned for', async () => {

@@ -137,6 +137,12 @@ export interface ReconcileInput {
   lastPlaced: LastPlaced | null;
   /** The request the new pictures belong to; one request's pictures share a row. */
   run: string | null;
+  /**
+   * The sets framed on the board, each named after the request that made it, with the keys of
+   * its pictures. A picture that joins another request's set, such as a text fix made on the
+   * generate page, goes where that set ends instead of under everything.
+   */
+  groups?: readonly { key: string; keys: readonly string[] }[];
 }
 
 export interface ReconcileResult {
@@ -159,6 +165,7 @@ export function reconcilePositions({
   positions,
   lastPlaced,
   run,
+  groups = [],
 }: ReconcileInput): ReconcileResult {
   let written: Record<string, Point> | null = null;
   const read = (): Readonly<Record<string, Point>> => written ?? positions;
@@ -204,17 +211,37 @@ export function reconcilePositions({
     rects.push(rect);
     rectByKey.set(slot.key, rect);
   }
+  const groupOf = new Map<string, { key: string; keys: readonly string[] }>();
+  for (const group of groups) for (const key of group.keys) groupOf.set(key, group);
+  /** Where a set ends: its picture lowest on the board, the rightmost of that row. */
+  const endOf = (keys: readonly string[]): Rect | undefined => {
+    let end: Rect | undefined;
+    for (const key of keys) {
+      const rect = rectByKey.get(key);
+      if (rect === undefined) continue;
+      if (end === undefined || rect.y > end.y || (rect.y === end.y && rect.x > end.x)) end = rect;
+    }
+    return end;
+  };
   const placed: string[] = [];
   for (const slot of slots) {
     if (rectByKey.has(slot.key)) continue;
-    const after = last !== null && last.run === run ? rectByKey.get(last.key) : undefined;
-    const point = placeNode(rects, slot.size, after);
+    const inRun = last !== null && last.run === run ? rectByKey.get(last.key) : undefined;
+    // The run's pictures follow one another; a picture of a set placed while its run was not
+    // going on, as when the canvas opens again, goes where its set ends.
+    const group = groupOf.get(slot.key);
+    const setEnd =
+      group !== undefined && (group.key !== run || inRun === undefined)
+        ? endOf(group.keys)
+        : undefined;
+    const point = placeNode(rects, slot.size, setEnd ?? inRun);
     write(slot.key, point);
     const rect = { ...point, ...slot.size };
     rects.push(rect);
     rectByKey.set(slot.key, rect);
     placed.push(slot.key);
-    last = { key: slot.key, run };
+    // One placed beside another request's set is no step of the run.
+    if (setEnd === undefined || group?.key === run) last = { key: slot.key, run };
   }
   return { positions: read(), placed, lastPlaced: last };
 }

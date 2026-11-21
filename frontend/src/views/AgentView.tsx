@@ -207,16 +207,6 @@ export function AgentView() {
       );
   }, [feed, history.pendingRemovalIds]);
   const slots = useMemo(() => boardSlots(visibleFeed), [visibleFeed]);
-  // A project kept on the server brings its own places; nothing is placed before they
-  // arrive, or places made up here would replace them.
-  const projectReady = useProjectReady(activeSessionId);
-  const layout = useCanvasLayout({
-    sessionId: activeSessionId,
-    feed: visibleFeed,
-    run: turns.at(-1)?.id ?? null,
-    enabled: isFeedSynced && projectReady,
-  });
-  const slotByKey = useMemo(() => new Map(slots.map((slot) => [slot.key, slot])), [slots]);
   /** Each request's pictures as a set: framed on the board, named after the plan. */
   const sets = useMemo(() => agentSets(turns, visibleFeed), [turns, visibleFeed]);
   const setsByTurn = useMemo(() => new Map(sets.map((set) => [set.turnId, set])), [sets]);
@@ -230,6 +220,17 @@ export function AgentView() {
       })),
     [sets],
   );
+  // A project kept on the server brings its own places; nothing is placed before they
+  // arrive, or places made up here would replace them.
+  const projectReady = useProjectReady(activeSessionId);
+  const layout = useCanvasLayout({
+    sessionId: activeSessionId,
+    feed: visibleFeed,
+    run: turns.at(-1)?.id ?? null,
+    groups,
+    enabled: isFeedSynced && projectReady,
+  });
+  const slotByKey = useMemo(() => new Map(slots.map((slot) => [slot.key, slot])), [slots]);
   const captions = useMemo(
     () =>
       new Map<string, NodeCaption>(

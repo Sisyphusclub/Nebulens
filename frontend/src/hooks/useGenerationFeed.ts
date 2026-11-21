@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { replaceAgentBatch } from '@/hooks/useAgentConversation';
+import { passCanvasPlaces } from '@/hooks/useCanvasLayout';
 import {
   attachGenerationBatch,
   rememberGenerationSession,
@@ -21,6 +22,7 @@ import {
   type GeneratedBatchResult,
   type GenerationSettingsSnapshot,
 } from '@/types/image';
+import { boardSlots } from '@/utils/canvasLayout';
 import {
   buildSessionFeed,
   persistedTaskFromFeedItem,
@@ -32,6 +34,16 @@ import {
 
 const GENERATION_STOPPED_MESSAGE = '生成已停止。';
 const NO_BATCH_IDS: ReadonlySet<string> = new Set();
+
+/** Each place an item takes on the Agent's canvas, paired with the key taking it over. */
+function heirsOf(item: FeedItem, keys: readonly string[]): Record<string, string> {
+  return Object.fromEntries(
+    boardSlots([item]).flatMap((slot, index) => {
+      const heir = keys[index];
+      return heir === undefined ? [] : [[slot.key, heir]];
+    }),
+  );
+}
 
 interface UseGenerationFeedOptions {
   activeSessionId: string | null;
@@ -221,6 +233,15 @@ export function useGenerationFeed({
       } else {
         attachGenerationBatch(generationSessionId, pendingId, settings.prompt);
       }
+      // On the Agent's canvas the replacement is drawn where the batch it replaces was. Given
+      // before the feed changes, so the board never draws the placeholder anywhere else.
+      passCanvasPlaces(
+        generationSessionId,
+        heirsOf(
+          replaceItem,
+          boardSlots([pendingItem]).map((slot) => slot.key),
+        ),
+      );
       pendingScrollId.current = pendingId;
       setFeed((current) => [...current.filter((item) => item.id !== replaceItem.id), pendingItem]);
       onItemReplaced(replaceItem);
@@ -314,6 +335,17 @@ export function useGenerationFeed({
       // Once deleted the old batch is gone from history; if deletion failed it reappears
       // so the user can remove it, as the notice below asks.
       if (replaceItem) setReplacing(replaceItem.id, false);
+      // The pictures take over their placeholder's places, for a canvas that was not open to
+      // see them made. Not while the old batch is still there, or they would cover it.
+      if (replaceItem && !replacementCleanupFailed) {
+        passCanvasPlaces(
+          generationSessionId,
+          heirsOf(
+            pendingItem,
+            result.entries.map((entry) => entry.record.id),
+          ),
+        );
+      }
       if (fromComposer) onComposerSubmitted(settings.prompt);
       await refreshQuota();
       if (replacementCleanupFailed) {

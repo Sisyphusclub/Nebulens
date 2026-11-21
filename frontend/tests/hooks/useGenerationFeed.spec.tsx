@@ -11,6 +11,7 @@ import {
   resetAgentConversationsForTests,
   type AgentTurn,
 } from '@/hooks/useAgentConversation';
+import { getCanvasLayout, replaceCanvasLayout } from '@/hooks/useCanvasLayout';
 import { useGenerationFeed } from '@/hooks/useGenerationFeed';
 import {
   attachGenerationBatch,
@@ -370,6 +371,66 @@ describe('useGenerationFeed', () => {
         batchLabels: { 'batch-ok': '主视觉' },
         failed: 0,
       });
+    });
+
+    it('takes the old batch’s place on the canvas, while it is made and once it is', async () => {
+      const session = createGenerationSession('会话');
+      attachGenerationBatch(session.id, saved.id, settings.prompt);
+      replaceCanvasLayout(session.id, { 'batch-old.png': { x: 100, y: 200 } });
+      const { result: hook, generate } = setup(session);
+      act(() => hook.current.setFeed([saved]));
+      let resolve!: (value: GeneratedBatchResult) => void;
+      generate.mockReturnValue(new Promise((done) => (resolve = done)));
+
+      let pending!: Promise<string | undefined>;
+      act(() => {
+        pending = hook.current.performGeneration(settings, [], false, saved);
+      });
+      const placeholder = hook.current.feed.find((item) => item.id.startsWith('pending-'));
+      expect(getCanvasLayout(session.id)[`${placeholder?.id}#0`]).toEqual({ x: 100, y: 200 });
+      await act(async () => {
+        resolve(result('batch-new'));
+        await pending;
+      });
+
+      expect(getCanvasLayout(session.id)['batch-new.png']).toEqual({ x: 100, y: 200 });
+    });
+
+    it('takes a failure card’s place on the canvas once a retry makes it', async () => {
+      const session = createGenerationSession('会话');
+      const failed: FeedItem = {
+        id: 'pending-failed',
+        createdAt: '2026-07-29T08:00:00.000Z',
+        entries: [],
+        settings,
+        error: '上游失败',
+      };
+      attachGenerationBatch(session.id, failed.id, settings.prompt);
+      replaceCanvasLayout(session.id, { 'pending-failed#0': { x: 30, y: 40 } });
+      const { result: hook, generate } = setup(session);
+      act(() => hook.current.setFeed([failed]));
+      generate.mockResolvedValue(result('batch-ok'));
+
+      await act(() => hook.current.performGeneration(settings, [], false, failed));
+
+      expect(getCanvasLayout(session.id)['batch-ok.png']).toEqual({ x: 30, y: 40 });
+    });
+
+    it('leaves the place to the old batch while the old batch is still there', async () => {
+      const session = createGenerationSession('会话');
+      attachGenerationBatch(session.id, saved.id, settings.prompt);
+      replaceCanvasLayout(session.id, { 'batch-old.png': { x: 100, y: 200 } });
+      const { result: hook, generate, removeHistoryBatch, notify } = setup(session);
+      act(() => hook.current.setFeed([saved]));
+      generate.mockResolvedValue(result('batch-new'));
+      removeHistoryBatch.mockRejectedValue(new Error('删除失败'));
+
+      await act(() => hook.current.performGeneration(settings, [], false, saved));
+
+      // The two would lie on top of each other until the old one is deleted by hand.
+      expect(notify).toHaveBeenCalledWith('新结果已生成，但旧记录暂未清理，请稍后删除。', 'error');
+      expect(getCanvasLayout(session.id)).not.toHaveProperty('batch-new.png');
+      expect(getCanvasLayout(session.id)['batch-old.png']).toEqual({ x: 100, y: 200 });
     });
 
     it('leaves the set as it was when the batch could not be made again', async () => {

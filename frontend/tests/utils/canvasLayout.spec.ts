@@ -177,6 +177,70 @@ describe('keeping the board in step with the feed', () => {
     expect(nextRun.positions['pending-3#0']).toEqual({ x: 0, y: 320 + RUN_GAP });
   });
 
+  it('puts a picture that joins an earlier set where that set ends, not under everything', () => {
+    // A text fix made on the generate page, seen when the canvas opens again, and a picture
+    // of no set made there after it.
+    const result = reconcilePositions({
+      previous: [],
+      next: [
+        item('batch-a', [entry('a1'), entry('a2')]),
+        item('batch-b', [entry('b1')]),
+        item('fix', [entry('r1')]),
+        item('again', [entry('l1')]),
+      ],
+      positions: { a1: { x: 0, y: 0 }, a2: { x: 344, y: 0 }, b1: { x: 0, y: 464 } },
+      lastPlaced: null,
+      run: 'turn-b',
+      groups: [
+        { key: 'turn-a', keys: ['a1', 'a2', 'r1'] },
+        { key: 'turn-b', keys: ['b1'] },
+      ],
+    });
+
+    expect(result.positions.r1).toEqual({ x: 688, y: 0 });
+    // The one of no set is not drawn into that set's row after it.
+    expect(result.positions.l1).toEqual({ x: 0, y: 784 + RUN_GAP });
+    expect(result.placed).toEqual(['r1', 'l1']);
+  });
+
+  it('goes on placing a run’s own pictures one after another', () => {
+    const made = [item('batch-1', [entry('one')]), item('batch-far', [entry('far')])];
+    const result = reconcilePositions({
+      previous: made,
+      next: [...made, item('pending-2', [])],
+      // Dragged below, a picture of the run is where its set ends, yet the run goes on.
+      positions: { one: { x: 0, y: 0 }, far: { x: 0, y: 1000 } },
+      lastPlaced: { key: 'one', run: 'turn-1' },
+      run: 'turn-1',
+      groups: [{ key: 'turn-1', keys: ['one', 'far', 'pending-2#0'] }],
+    });
+
+    expect(result.positions['pending-2#0']).toEqual({ x: 344, y: 0 });
+  });
+
+  it('puts a picture that joins a set with no room beside it on a fresh row', () => {
+    const row = Object.fromEntries(
+      ['a1', 'a2', 'a3', 'a4'].map((key, index) => [key, { x: index * 344, y: 0 }]),
+    );
+    const result = reconcilePositions({
+      previous: [],
+      next: [
+        item(
+          'batch-a',
+          ['a1', 'a2', 'a3', 'a4'].map((key) => entry(key)),
+        ),
+        item('batch-b', [entry('b1')]),
+        item('fix', [entry('r1')]),
+      ],
+      positions: { ...row, b1: { x: 0, y: 464 } },
+      lastPlaced: null,
+      run: 'turn-b',
+      groups: [{ key: 'turn-a', keys: ['a1', 'a2', 'a3', 'a4', 'r1'] }],
+    });
+
+    expect(result.positions.r1).toEqual({ x: 0, y: 784 + NODE_GAP });
+  });
+
   it('leaves a board that needs nothing exactly as it was', () => {
     const positions = { a1: { x: 5, y: 6 } };
     const result = reconcilePositions({

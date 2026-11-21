@@ -89,3 +89,33 @@ it('reports when it is searching and can ask for more results', async () => {
     12,
   );
 });
+
+it('never searches for letters an input method is still composing', async () => {
+  api.fetchTeamRecommendations.mockResolvedValue([item('a.png')]);
+  const { rerender } = renderHook(({ query }) => useTeamRecommendations(query, true), {
+    initialProps: { query: '奶茶新品' },
+  });
+
+  act(() => {
+    document.dispatchEvent(new Event('compositionstart', { bubbles: true }));
+  });
+  rerender({ query: '奶茶新品hai' });
+  rerender({ query: '奶茶新品haibao' });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(600);
+  });
+
+  act(() => {
+    document.dispatchEvent(new Event('compositionend', { bubbles: true }));
+  });
+  rerender({ query: '奶茶新品海报' });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(600);
+  });
+
+  // Only what was written is searched: never the pinyin on its way to becoming characters.
+  expect(api.fetchTeamRecommendations.mock.calls.map((call) => call[0] as string)).toEqual([
+    '奶茶新品',
+    '奶茶新品海报',
+  ]);
+});

@@ -10,6 +10,16 @@ function rule(selector: string): string {
   return baseStyles.match(new RegExp(`^${escaped}\\s*\\{([^}]+)\\}`, 'm'))?.[1] ?? '';
 }
 
+/** A rule inside the `@media (max-width: 860px)` blocks, where rules are indented. */
+function narrowRule(selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const block of baseStyles.matchAll(/@media \(max-width: 860px\) \{\n([\s\S]*?)\n\}/g)) {
+    const body = (block[1] ?? '').match(new RegExp(`^\\s+${escaped}\\s*\\{([^}]+)\\}`, 'm'))?.[1];
+    if (body !== undefined) return body;
+  }
+  return '';
+}
+
 describe('home layout', () => {
   it('starts after the rail', () => {
     expect(rule('.home-page')).toContain(
@@ -91,7 +101,8 @@ describe('home layout', () => {
     expect(rule('.home-skill-chips')).toContain('margin-top: var(--space-5);');
     expect(rule('.home-feed')).toContain('margin-top: var(--space-12);');
     // Whatever stands under the composer, the chips or the AI strip, starts at one offset.
-    expect(rule('.home-hero .ai-insight')).toContain('margin: var(--space-5) 0 0;');
+    // (What the strip gives back below is in "AI strip in the hero".)
+    expect(rule('.home-hero .ai-insight')).toMatch(/margin: var\(--space-5\) 0 /u);
     // A phone used to add 30px of its own above the composer, on top of the anchor's gap.
     expect(rule('.home-hero .landing-composer')).toContain('margin-top: 0;');
   });
@@ -425,5 +436,45 @@ describe('corner radius scale', () => {
     ]) {
       expect(tokens).toContain(`--radius-${name}: ${value};`);
     }
+  });
+});
+
+describe('AI strip in the hero', () => {
+  it('sits in the room the hero keeps under the chips, so typing moves nothing below', () => {
+    const tokens = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8');
+    const px = (name: string): number =>
+      Number(tokens.match(new RegExp(`--${name}: (\\d+)px;`))?.[1] ?? Number.NaN);
+    // The strip comes once four characters are written and goes when they are not. In the
+    // hero it takes no height of its own: its row and the gap above it are given back below.
+    expect(rule('.home-hero .ai-insight')).toContain(
+      'margin: var(--space-5) 0 calc(-1 * (var(--space-5) + var(--ai-insight-row)));',
+    );
+    // That row is the strip's buttons, sized by the same token.
+    expect(rule('.ai-insight .ai-insight__action')).toContain('height: var(--ai-insight-row);');
+    expect(px('ai-insight-row')).toBe(26);
+    // It fits in the room the hero keeps under the chips...
+    expect(rule('.home-hero')).toContain('padding-bottom: var(--space-12);');
+    expect(px('space-5') + px('ai-insight-row')).toBeLessThanOrEqual(px('space-12'));
+    // ...and at 860px and below, where the hero keeps 24px, it reaches into the gap the next
+    // section keeps above itself, which still holds it: nothing moves or overlaps there either.
+    expect(narrowRule('.home-hero')).toContain('padding-bottom: var(--space-6);');
+    expect(rule('.home-news')).toContain('margin-top: var(--space-12);');
+    expect(narrowRule('.home-news')).not.toContain('margin-top');
+    expect(px('space-5') + px('ai-insight-row')).toBeLessThanOrEqual(
+      px('space-6') + px('space-12'),
+    );
+    // The similar work it opens starts below that row.
+    expect(rule('.home-hero .landing-hero__secondary')).toContain(
+      'margin-top: calc(var(--space-5) + var(--ai-insight-row));',
+    );
+  });
+
+  it('points the similar-work arrow down, to the panel it opens below', () => {
+    expect(rule('.home-hero .ai-insight__fact--toggle svg')).toContain(
+      'transform: rotate(180deg);',
+    );
+    expect(rule(".home-hero .ai-insight__fact--toggle[aria-expanded='true'] svg")).toContain(
+      'transform: none;',
+    );
   });
 });

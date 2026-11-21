@@ -9119,7 +9119,8 @@ video {
   padding: 3px 8px;
   line-height: 1.4;
 }
-/* The similar-work count opens the panel above it: a chip with an arrow, in the AI's light. */
+/* The similar-work count opens the panel, above it on the generate page and below it on the
+   home page: a chip with an arrow, in the AI's light. */
 .ai-insight .ai-insight__fact--toggle {
   display: inline-flex;
   height: auto;
@@ -9162,7 +9163,7 @@ video {
   margin-left: auto;
 }
 .ai-insight .ai-insight__action {
-  height: 26px;
+  height: var(--ai-insight-row);
   min-height: 0;
   gap: 4px;
   border: 1px solid var(--line-2);
@@ -9197,9 +9198,25 @@ video {
 .ai-insight .ai-insight__action--enhance svg {
   stroke: url(#ai-gradient) var(--ai);
 }
+/* In the hero the strip takes no height of its own: its row and the gap above it are given
+   back below, so coming and going while typing moves nothing. Above 860px it sits in the
+   48px the hero keeps under the chips; at 860px and below the hero keeps 24px, so it reaches
+   22px into the gap above the next section, which still clears it. Only a row it wraps
+   onto, on a narrow screen, takes room. */
 .home-hero .ai-insight {
   width: 100%;
-  margin: var(--space-5) 0 0;
+  margin: var(--space-5) 0 calc(-1 * (var(--space-5) + var(--ai-insight-row)));
+}
+/* The similar work opens from the strip's count, below its row. */
+.home-hero .landing-hero__secondary {
+  margin-top: calc(var(--space-5) + var(--ai-insight-row));
+}
+/* Its arrow points down to the panel while folded, and up to fold it again. */
+.home-hero .ai-insight__fact--toggle svg {
+  transform: rotate(180deg);
+}
+.home-hero .ai-insight__fact--toggle[aria-expanded='true'] svg {
+  transform: none;
 }
 /* While writing on the generate page the composer shows four lines at most and scrolls
    inside, so a long prompt, put back by "reuse settings" say, does not cover the results. */

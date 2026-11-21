@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 
@@ -130,4 +130,76 @@ it('names similar work without the writing tip when it is all there is to say', 
   const bar = screen.getByRole('status', { name: 'AI 理解' });
   expect(bar).toHaveTextContent('有 3 个相似作品');
   expect(bar).not.toHaveTextContent('用引号写出');
+});
+
+it('ignores letters an input method is still composing, so it does not come and go', () => {
+  const props = { resolution: 'standard', canUse2k: true, similarCount: 0 } as const;
+  const { rerender } = render(<AiInsightBar prompt="做一套" onUse2k={vi.fn()} {...props} />);
+  expect(screen.queryByRole('status', { name: 'AI 理解' })).not.toBeInTheDocument();
+
+  // "做一套f" is four characters, but the f is pinyin on its way to becoming one.
+  act(() => {
+    document.dispatchEvent(new Event('compositionstart', { bubbles: true }));
+  });
+  rerender(<AiInsightBar prompt="做一套f" onUse2k={vi.fn()} {...props} />);
+  expect(screen.queryByRole('status', { name: 'AI 理解' })).not.toBeInTheDocument();
+
+  act(() => {
+    document.dispatchEvent(new Event('compositionend', { bubbles: true }));
+  });
+  rerender(<AiInsightBar prompt="做一套饭" onUse2k={vi.fn()} {...props} />);
+  expect(screen.getByRole('status', { name: 'AI 理解' })).toBeInTheDocument();
+});
+
+it('stays while composing once the prompt has grown since the page opened', () => {
+  const props = { resolution: 'standard', canUse2k: true, similarCount: 0 } as const;
+  const { rerender } = render(<AiInsightBar prompt="" onUse2k={vi.fn()} {...props} />);
+  rerender(<AiInsightBar prompt="做一套海" onUse2k={vi.fn()} {...props} />);
+  expect(screen.getByRole('status', { name: 'AI 理解' })).toBeInTheDocument();
+
+  act(() => {
+    document.dispatchEvent(new Event('compositionstart', { bubbles: true }));
+  });
+  rerender(<AiInsightBar prompt="做一套海b" onUse2k={vi.fn()} {...props} />);
+  expect(screen.getByRole('status', { name: 'AI 理解' })).toBeInTheDocument();
+});
+
+it('goes as soon as letters are deleted inside an open composition', () => {
+  const props = { resolution: 'standard', canUse2k: true, similarCount: 0 } as const;
+  const { rerender } = render(<AiInsightBar prompt="cats" onUse2k={vi.fn()} {...props} />);
+  expect(screen.getByRole('status', { name: 'AI 理解' })).toBeInTheDocument();
+
+  act(() => {
+    document.dispatchEvent(new Event('compositionstart', { bubbles: true }));
+  });
+  rerender(<AiInsightBar prompt="ca" onUse2k={vi.fn()} {...props} />);
+  expect(screen.queryByRole('status', { name: 'AI 理解' })).not.toBeInTheDocument();
+});
+
+it('reads what it says from what is written, not pinyin composed inside quotes', () => {
+  const props = { resolution: 'standard', canUse2k: true, similarCount: 0 } as const;
+  const { rerender } = render(
+    <AiInsightBar prompt="做一张海报，写“新品上市全场八折欢迎光临”" onUse2k={vi.fn()} {...props} />,
+  );
+  expect(screen.getByRole('status', { name: 'AI 理解' })).toHaveTextContent('1 段画面文字');
+
+  act(() => {
+    document.dispatchEvent(new Event('compositionstart', { bubbles: true }));
+    document.dispatchEvent(
+      new CompositionEvent('compositionupdate', { bubbles: true, data: 'xianshiyouhui' }),
+    );
+  });
+  rerender(
+    <AiInsightBar
+      prompt="做一张海报，写“新品上市全场八折欢迎光临xianshiyouhui”"
+      onUse2k={vi.fn()}
+      {...props}
+    />,
+  );
+  // Thirteen pinyin letters inside the quotes would read as dense small text, and the advice
+  // would come and go as they turned into four characters.
+  const bar = screen.getByRole('status', { name: 'AI 理解' });
+  expect(bar).toHaveTextContent('1 段画面文字');
+  expect(bar).not.toHaveTextContent('小字较多');
+  expect(screen.queryByRole('button', { name: '切换到 2K' })).not.toBeInTheDocument();
 });

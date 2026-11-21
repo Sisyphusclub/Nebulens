@@ -1,5 +1,5 @@
 import { LoaderCircle } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { LiquidGlassFrame } from '@/components/common/LiquidGlassFrame';
@@ -103,6 +103,13 @@ export function LandingView() {
     activeSkill === undefined ? prompt : '',
     isAuthenticated,
   );
+  // Similar work opens from the strip's count and never by itself: a panel that came and went
+  // with each search moved everything under the composer while typing. A cleared prompt, or a
+  // search that finds nothing, folds it again, so later results cannot reopen it.
+  const [similarOpen, setSimilarOpen] = useState(false);
+  useEffect(() => {
+    if (prompt.trim() === '' || recommendations.length === 0) setSimilarOpen(false);
+  }, [prompt, recommendations.length]);
   const promptEnhancer = usePromptEnhancer({ prompt, setPrompt, isAuthenticated, notify });
   const showcase = useTeamShowcase(isAuthenticated);
   const [attachments, setAttachments] = useState<AgentChatAttachment[]>([]);
@@ -185,6 +192,8 @@ export function LandingView() {
     if (recommendation.record.aspectRatio !== undefined) {
       setAspect(normalizeAspectChoiceForResolution(recommendation.record.aspectRatio, resolution));
     }
+    // The borrowed prompt is in the composer now; the panel folds away.
+    setSimilarOpen(false);
     setSelectedRecommendation(null);
   };
   /** Puts the skill's pill in front of whatever is typed, like picking it from the + menu. */
@@ -425,7 +434,8 @@ export function LandingView() {
           </div>
         </div>
         {/* The chips stay put while typing: one picked takes what is written as its brief. The AI
-            strip, once it has something to say, sits under them. */}
+            strip, once it has something to say, sits under them without taking room of its
+            own, and the similar work opens below it from its count. */}
         {activeSkill === undefined ? <LandingSkillChips onSelect={selectSkill} /> : null}
         {activeSkill === undefined ? (
           <AiInsightBar
@@ -433,6 +443,8 @@ export function LandingView() {
             resolution={resolution}
             canUse2k={canUse2k}
             similarCount={recommendations.length}
+            similarOpen={similarOpen}
+            onToggleSimilar={() => setSimilarOpen((open) => !open)}
             onUse2k={() => updateResolution('2k')}
             enhance={{
               enhancing: promptEnhancer.enhancing,
@@ -442,7 +454,7 @@ export function LandingView() {
             }}
           />
         ) : null}
-        {recommendations.length > 0 ? (
+        {similarOpen && recommendations.length > 0 ? (
           <div className="landing-hero__secondary">
             <LandingRecommendations
               recommendations={recommendations}

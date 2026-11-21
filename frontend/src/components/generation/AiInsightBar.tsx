@@ -1,6 +1,7 @@
 import { ChevronUp, Sparkles, Undo2, WandSparkles } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import { useSettledText } from '@/hooks/useSettledText';
 import { IMAGE_CATEGORY_LABELS, type ImageResolution } from '@/types/image';
 import { analyzePrompt } from '@/utils/promptInsight';
 
@@ -38,8 +39,11 @@ export function AiInsightBar({
     onUndo: () => void;
   };
 }) {
-  if (Array.from(prompt.replace(/\s/gu, '')).length < MIN_PROMPT_CHARS) return null;
-  const insight = analyzePrompt(prompt);
+  // What an input method is still composing is not part of the prompt yet: counted, its
+  // pinyin letters made the strip come and go as they turned into characters.
+  const settledPrompt = useSettledText(prompt);
+  if (Array.from(settledPrompt.replace(/\s/gu, '')).length < MIN_PROMPT_CHARS) return null;
+  const insight = analyzePrompt(settledPrompt);
   const facts = [
     ...(insight.category ? [`识别为${IMAGE_CATEGORY_LABELS[insight.category]}`] : []),
     ...(insight.texts.length > 0 ? [`${insight.texts.length} 段画面文字`] : []),

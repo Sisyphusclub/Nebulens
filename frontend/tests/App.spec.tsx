@@ -817,39 +817,75 @@ describe('React application routes', () => {
     expect(screen.queryByRole('button', { name: /^使用技能：/u })).not.toBeInTheDocument();
   });
 
-  it('shows similar teammate work under the composer and reuses its prompt', async () => {
-    const user = userEvent.setup();
-    recommendationMocks.items = [
-      {
-        record: {
-          id: 'team-tea.png',
-          createdAt: '2026-10-28T00:00:00.000Z',
-          prompt: '奶茶新品上市海报，清新绿色',
-          model: 'gpt-image-2',
-          aspectRatio: '3:4',
-          width: 1024,
-          height: 1360,
-          isPublic: false,
-          isShared: true,
-        },
-        ownerName: 'alice',
-        reason: '同为海报',
-      },
-    ];
-    renderRoute('/');
+  const teaRecommendation = {
+    record: {
+      id: 'team-tea.png',
+      createdAt: '2026-10-28T00:00:00.000Z',
+      prompt: '奶茶新品上市海报，清新绿色',
+      model: 'gpt-image-2',
+      aspectRatio: '3:4',
+      width: 1024,
+      height: 1360,
+      isPublic: false,
+      isShared: true,
+    },
+    ownerName: 'alice',
+    reason: '同为海报',
+  };
 
-    const panel = await screen.findByRole('region', { name: '大家做过的相似作品' });
+  it('keeps similar teammate work behind the strip’s count, and reuses its prompt', async () => {
+    const user = userEvent.setup();
+    recommendationMocks.items = [teaRecommendation];
+    renderRoute('/');
+    await user.type(await screen.findByRole('textbox', { name: '首页创作提示词' }), '奶茶新品海报');
+
+    // Results alone open nothing: a panel coming and going with each search moved the page
+    // under the composer while typing.
+    expect(screen.queryByRole('region', { name: '大家做过的相似作品' })).not.toBeInTheDocument();
+    const toggle = () => screen.getByRole('button', { name: '有 1 个相似作品' });
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+    await user.click(toggle());
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true');
+    // The count is the only way to fold it here, so it folds it again.
+    await user.click(toggle());
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('region', { name: '大家做过的相似作品' })).not.toBeInTheDocument();
+    await user.click(toggle());
+    const panel = screen.getByRole('region', { name: '大家做过的相似作品' });
     await user.click(within(panel).getByRole('button', { name: '用这个提示词' }));
 
     expect(screen.getByRole('textbox', { name: '首页创作提示词' })).toHaveTextContent(
       '奶茶新品上市海报，清新绿色',
     );
+    // The borrowed prompt is in the composer now, so the panel folds away.
+    expect(screen.queryByRole('region', { name: '大家做过的相似作品' })).not.toBeInTheDocument();
     // A finished picture's prompt makes that picture again, so the Agent steps aside.
     expect(screen.getByRole('button', { name: '图片生成' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
     expect(screen.getByRole('button', { name: '自定义生成参数' })).toHaveTextContent('3:4');
+  });
+
+  it('folds similar work when its results run out, so new ones never reopen it', async () => {
+    const user = userEvent.setup();
+    recommendationMocks.items = [teaRecommendation];
+    renderRoute('/');
+    await user.type(await screen.findByRole('textbox', { name: '首页创作提示词' }), '奶茶新品海报');
+    await user.click(screen.getByRole('button', { name: '有 1 个相似作品' }));
+    expect(screen.getByRole('region', { name: '大家做过的相似作品' })).toBeInTheDocument();
+
+    recommendationMocks.items = [];
+    await user.type(screen.getByRole('textbox', { name: '首页创作提示词' }), '，');
+    expect(screen.queryByRole('region', { name: '大家做过的相似作品' })).not.toBeInTheDocument();
+
+    recommendationMocks.items = [teaRecommendation];
+    await user.type(screen.getByRole('textbox', { name: '首页创作提示词' }), '绿');
+    expect(screen.getByRole('button', { name: '有 1 个相似作品' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(screen.queryByRole('region', { name: '大家做过的相似作品' })).not.toBeInTheDocument();
   });
 
   it('makes a similar image from the library showcase', async () => {

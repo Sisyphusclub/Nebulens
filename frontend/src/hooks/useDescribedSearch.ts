@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useSettledText } from '@/hooks/useSettledText';
+
 const DEBOUNCE_MS = 600;
 /** Fewer characters than this rarely describe a need well enough to match on. */
 const MIN_QUERY_CHARS = 4;
@@ -20,7 +22,9 @@ export function useDescribedSearch<T>(
   useEffect(() => {
     searchRef.current = search;
   }, [search]);
-  const trimmed = query.trim();
+  // Pinyin an input method is still composing is not part of the need yet: searched, it
+  // matched letters and changed the results as they turned into characters.
+  const trimmed = useSettledText(query).trim();
   const active = enabled && Array.from(trimmed.replace(/\s/gu, '')).length >= MIN_QUERY_CHARS;
 
   useEffect(() => {

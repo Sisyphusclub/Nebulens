@@ -9668,42 +9668,6 @@ video {
 .home-hero h1 > span {
   display: inline-block;
 }
-.home-mode-switch {
-  display: inline-flex;
-  margin-top: var(--space-6);
-  border-radius: var(--radius-full);
-  background: var(--fill-2);
-  padding: 4px;
-}
-.home-mode-switch .home-mode-switch__item {
-  display: inline-flex;
-  width: clamp(120px, 11vw, 168px);
-  height: 36px;
-  min-height: 0;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: var(--radius-full);
-  background: transparent;
-  padding: 0;
-  color: var(--text-2);
-  font-size: 14px;
-  font-weight: 400;
-  text-decoration: none;
-  transition:
-    background-color 160ms var(--ease-out-expo),
-    color 160ms var(--ease-out-expo);
-}
-.home-mode-switch button.home-mode-switch__item:hover,
-.home-mode-switch button.home-mode-switch__item:focus-visible {
-  background: var(--fill-2);
-  color: var(--foreground);
-}
-.home-mode-switch .home-mode-switch__item[aria-current='page'] {
-  background: linear-gradient(100deg, var(--glow-warm), var(--text-1));
-  color: var(--on-primary);
-  font-weight: 600;
-}
 .home-hero .landing-composer-anchor {
   width: 100%;
   max-width: var(--home-hero-width);
@@ -10247,9 +10211,6 @@ video {
   .home-hero {
     padding-top: 84px;
     padding-bottom: var(--space-6);
-  }
-  .home-mode-switch .home-mode-switch__item {
-    width: 120px;
   }
   .home-skill-chips {
     --chip-height: 40px;

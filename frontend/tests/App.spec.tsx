@@ -750,13 +750,16 @@ describe('React application routes', () => {
     expect(await screen.findByRole('group', { name: '技能：活动海报' })).toBeInTheDocument();
   });
 
-  it('opens the Agent canvas from beside generating', async () => {
+  it('leaves the way to the canvas to the navigation, with no second switch under the title', async () => {
     const user = userEvent.setup();
     renderRoute('/');
-    const modes = await screen.findByRole('group', { name: '创作方式' });
+    await screen.findByRole('heading', { level: 1, name: '今天，要出什么物料？' });
+    const navigation = within(screen.getByRole('navigation', { name: '首页导航' }));
 
-    expect(within(modes).getByText('生成')).toHaveAttribute('aria-current', 'page');
-    await user.click(within(modes).getByRole('link', { name: '画布' }));
+    // "生成 | 画布" under the title repeated the navigation, and marked 生成 as the current
+    // page while the composer starts in Agent mode.
+    expect(screen.queryByRole('group', { name: '创作方式' })).not.toBeInTheDocument();
+    await user.click(navigation.getByRole('link', { name: 'Agent 画布' }));
 
     expect(await screen.findByRole('region', { name: '画布' })).toBeInTheDocument();
     expect(screen.getByRole('complementary', { name: 'Agent 对话' })).toBeInTheDocument();

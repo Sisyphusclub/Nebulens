@@ -96,7 +96,8 @@ describe('home layout', () => {
     const hero = rule('.home-hero');
     expect(hero).toContain('padding-top: clamp(88px, 13svh, 148px);');
     expect(hero).toContain('padding-bottom: var(--space-12);');
-    expect(rule('.home-mode-switch')).toContain('margin-top: var(--space-6);');
+    // The "生成 | 画布" switch under the title is gone, styles and all.
+    expect(baseStyles).not.toContain('.home-mode-switch');
     expect(rule('.home-hero .landing-composer-anchor')).toContain('margin-top: var(--space-8);');
     expect(rule('.home-skill-chips')).toContain('margin-top: var(--space-5);');
     expect(rule('.home-feed')).toContain('margin-top: var(--space-12);');

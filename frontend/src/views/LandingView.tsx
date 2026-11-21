@@ -15,7 +15,7 @@ import { LandingQuota } from '@/components/landing/LandingQuota';
 import { LandingRecommendations } from '@/components/landing/LandingRecommendations';
 import { LandingShowcase } from '@/components/landing/LandingShowcase';
 import { LandingSkillBar } from '@/components/landing/LandingSkillBar';
-import { LandingModeSwitch, LandingSkillChips } from '@/components/landing/LandingSkillChips';
+import { LandingSkillChips } from '@/components/landing/LandingSkillChips';
 import { ImageApiKeySettingsDialog } from '@/components/settings/ImageApiKeySettingsDialog';
 import { useToast } from '@/components/common/ToastProvider';
 import { AgentChatInput } from '@/components/premium/agent-chat-input/agent-chat-input';
@@ -322,7 +322,6 @@ export function LandingView() {
           <span>今天，</span>
           <span>要出什么物料？</span>
         </h1>
-        <LandingModeSwitch />
         <div className="landing-composer-anchor">
           <div ref={composerBoxRef} className="landing-composer-presentation landing-composer-hero">
             <LiquidGlassFrame className="landing-composer-content">

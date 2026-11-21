@@ -13,8 +13,6 @@ import type {
   DailyCheckInResult,
   QuotaPool,
   QuotaReservation,
-  QuotaReservationOptions,
-  QuotaReservationScope,
   QuotaSnapshot,
 } from './quota.service.js';
 
@@ -140,46 +138,33 @@ export interface UserQuotaService {
 }
 
 export function createUserQuotaService(): UserQuotaService {
-  const reservations = new Map<string, { all: number; permanent: number }>();
+  const reservations = new Map<string, number>();
 
-  function reservationTotals(userId: string): { all: number; permanent: number } {
-    return reservations.get(userId) ?? { all: 0, permanent: 0 };
+  function reservedFor(userId: string): number {
+    return reservations.get(userId) ?? 0;
   }
 
-  function updateReservation(userId: string, scope: QuotaReservationScope, delta: number): void {
-    const current = reservationTotals(userId);
-    const next = { ...current, [scope]: current[scope] + delta };
-    if (next.all < 0 || next.permanent < 0) {
+  function updateReservation(userId: string, delta: number): void {
+    const current = reservedFor(userId);
+    const next = current + delta;
+    if (next < 0) {
       throw new AppError(
         'INTERNAL',
         'Quota reservation accounting is inconsistent',
         500,
         undefined,
-        { userId, scope, delta, current },
+        { userId, delta, current },
       );
     }
-    if (next.all === 0 && next.permanent === 0) reservations.delete(userId);
+    if (next === 0) reservations.delete(userId);
     else reservations.set(userId, next);
   }
 
   function withReservations<T extends QuotaSnapshot>(userId: string, value: T): T {
-    const held = reservationTotals(userId);
     return {
       ...value,
-      remaining: Math.max(0, value.remaining - held.all - held.permanent),
+      remaining: Math.max(0, value.remaining - reservedFor(userId)),
     };
-  }
-
-  function availableForScope(
-    parts: QuotaSnapshotParts,
-    held: { all: number; permanent: number },
-    scope: QuotaReservationScope,
-  ): number {
-    if (scope === 'all') {
-      return Math.max(0, parts.remaining - held.all - held.permanent);
-    }
-    const allUsingPermanent = Math.max(0, held.all - parts.bonusRemaining);
-    return Math.max(0, parts.permanentRemaining - held.permanent - allUsingPermanent);
   }
 
   function forUser(userId: string): QuotaPool {
@@ -190,26 +175,25 @@ export function createUserQuotaService(): UserQuotaService {
       );
     }
 
-    function reserve(count: number, options: QuotaReservationOptions = {}): QuotaReservation {
+    function reserve(count: number): QuotaReservation {
       if (!Number.isInteger(count) || count <= 0) {
         throw new AppError('INTERNAL', 'Invalid quota reservation count', 500, undefined, {
           count,
         });
       }
-      const scope = options.scope ?? 'all';
       const parts = buildSnapshot(selectQuotaRow(userId), selectActiveGrants(userId));
-      const availableRemaining = availableForScope(parts, reservationTotals(userId), scope);
+      const availableRemaining = Math.max(0, parts.remaining - reservedFor(userId));
       if (count > availableRemaining) {
         throw new AppError('QUOTA_EXHAUSTED', 'User quota is exhausted', 429, undefined, {
           requested: count,
           remaining: availableRemaining,
-          total: scope === 'permanent' ? parts.permanentTotal : parts.total,
-          quotaScope: scope,
+          total: parts.total,
+          quotaScope: 'all',
         });
       }
-      updateReservation(userId, scope, count);
+      updateReservation(userId, count);
       logger.debug(
-        { userId, reserved: count, scope, remaining: availableRemaining - count },
+        { userId, reserved: count, remaining: availableRemaining - count },
         'user quota: reserved',
       );
       let state: 'reserved' | 'committed' | 'released' = 'reserved';
@@ -260,29 +244,26 @@ export function createUserQuotaService(): UserQuotaService {
           const baseUsed = permanentUsed(row, today);
           const baseRemaining = Math.max(0, baseTotal - baseUsed);
           const bonusRemaining = grants.reduce((sum, grant) => sum + grant.remaining, 0);
-          const availableAtCommit =
-            scope === 'permanent' ? baseRemaining : baseRemaining + bonusRemaining;
+          const availableAtCommit = baseRemaining + bonusRemaining;
           if (actualCount > availableAtCommit) {
             const active = buildSnapshot(row, grants, today);
             throw new AppError('QUOTA_EXHAUSTED', 'User quota is exhausted', 429, undefined, {
               requested: actualCount,
               remaining: availableAtCommit,
-              total: scope === 'permanent' ? active.permanentTotal : active.total,
-              quotaScope: scope,
+              total: active.total,
+              quotaScope: 'all',
             });
           }
 
           let left = actualCount;
-          if (scope === 'all') {
-            for (const grant of grants) {
-              if (left <= 0) break;
-              const amount = Math.min(left, grant.remaining);
-              tx.update(quotaGrants)
-                .set({ remaining: sql`${quotaGrants.remaining} - ${amount}` })
-                .where(eq(quotaGrants.id, grant.id))
-                .run();
-              left -= amount;
-            }
+          for (const grant of grants) {
+            if (left <= 0) break;
+            const amount = Math.min(left, grant.remaining);
+            tx.update(quotaGrants)
+              .set({ remaining: sql`${quotaGrants.remaining} - ${amount}` })
+              .where(eq(quotaGrants.id, grant.id))
+              .run();
+            left -= amount;
           }
           if (left > 0) {
             tx.update(userQuota)
@@ -315,7 +296,6 @@ export function createUserQuotaService(): UserQuotaService {
             .run();
 
           const nextGrants = grants.map((grant) => {
-            if (scope !== 'all') return grant;
             const current = tx
               .select({ remaining: quotaGrants.remaining })
               .from(quotaGrants)
@@ -364,7 +344,7 @@ export function createUserQuotaService(): UserQuotaService {
             );
           }
           const committed = charge(actualCount);
-          updateReservation(userId, scope, -count);
+          updateReservation(userId, -count);
           state = 'committed';
           logger.debug(
             { userId, reserved: count, committed: actualCount },
@@ -378,7 +358,7 @@ export function createUserQuotaService(): UserQuotaService {
               state,
             });
           }
-          updateReservation(userId, scope, -count);
+          updateReservation(userId, -count);
           state = 'released';
           const released = snapshot();
           logger.debug(

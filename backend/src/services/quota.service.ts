@@ -19,14 +19,8 @@ export interface QuotaReservation {
   release: () => QuotaSnapshot;
 }
 
-export type QuotaReservationScope = 'all' | 'permanent';
-
-export interface QuotaReservationOptions {
-  scope?: QuotaReservationScope;
-}
-
 export interface QuotaPool {
   snapshot: () => QuotaSnapshot;
-  reserve: (count: number, options?: QuotaReservationOptions) => QuotaReservation;
+  reserve: (count: number) => QuotaReservation;
   checkIn: () => DailyCheckInResult;
 }

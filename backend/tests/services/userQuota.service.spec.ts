@@ -91,21 +91,19 @@ describe('user quota reservations', () => {
     );
   });
 
-  it('keeps check-in credits unavailable to permanent-only reservations', () => {
-    const pool = createUserQuotaService().forUser(createQuotaUser(1));
+  it('spends check-in credits before permanent credits', () => {
+    const userId = createQuotaUser(1);
+    const pool = createUserQuotaService().forUser(userId);
     expect(pool.checkIn()).toMatchObject({ claimed: true, remaining: 6 });
 
-    pool.reserve(1, { scope: 'permanent' }).commit(1);
-    expect(pool.snapshot().remaining).toBe(5);
-    expect(() => pool.reserve(1, { scope: 'permanent' })).toThrowError(
-      expect.objectContaining({
-        code: 'QUOTA_EXHAUSTED',
-        details: expect.objectContaining({ remaining: 0, quotaScope: 'permanent' }),
-      }),
-    );
-
     pool.reserve(1).commit(1);
-    expect(pool.snapshot().remaining).toBe(4);
+    expect(pool.snapshot().remaining).toBe(5);
+    expect(
+      db.select().from(quotaGrants).where(eq(quotaGrants.userId, userId)).get()?.remaining,
+    ).toBe(4);
+    expect(
+      db.select().from(userQuota).where(eq(userQuota.userId, userId)).get()?.permanentUsed,
+    ).toBe(0);
   });
 
   it('keeps permanent credits after the product date changes', () => {

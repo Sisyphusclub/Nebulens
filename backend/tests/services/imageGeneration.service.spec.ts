@@ -198,7 +198,7 @@ describe('imageGeneration.service', () => {
         { provider, quotaPool },
       );
 
-      expect(quotaPool.reserve).toHaveBeenCalledWith(expectedCost, { scope: 'all' });
+      expect(quotaPool.reserve).toHaveBeenCalledWith(expectedCost);
       expect(commit).toHaveBeenCalledWith(expectedCost);
       expect(release).not.toHaveBeenCalled();
     },
@@ -218,7 +218,7 @@ describe('imageGeneration.service', () => {
         { provider, quotaPool },
       );
 
-      expect(quotaPool.reserve).toHaveBeenCalledWith(1, { scope: 'all' });
+      expect(quotaPool.reserve).toHaveBeenCalledWith(1);
       expect(commit).toHaveBeenCalledWith(1);
     },
   );

@@ -159,10 +159,8 @@ export async function generateImage(
 
   throwIfAborted(input.signal);
   const creditCost = imageGenerationCreditCost(resolution, input.model);
-  const reservation = deps.quotaPool?.reserve(count * creditCost, {
-    // 2K/4K draw on the same quota as standard images; they only cost more credits.
-    scope: 'all',
-  });
+  // 2K/4K draw on the same quota as standard images; they only cost more credits.
+  const reservation = deps.quotaPool?.reserve(count * creditCost);
   let generatedResult: GenerateOutput | undefined;
   try {
     generatedResult = await deps.provider.generate({

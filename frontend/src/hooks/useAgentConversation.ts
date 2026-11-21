@@ -313,26 +313,43 @@ function takePlace(turn: AgentTurn, previous: FeedItem, batchId: string): Partia
  */
 function joinFailedPiece(turn: AgentTurn, card: FeedItem, batchId: string): Partial<AgentTurn> {
   const steps = turn.plan?.steps ?? [];
-  const named = new Set(Object.values(turn.batchLabels ?? {}));
+  const labels = turn.batchLabels ?? {};
+  const named = new Set(Object.values(labels));
   const samePrompt = steps.filter((step) => step.settings.prompt === card.settings.prompt);
   // The same prompt planned twice: the piece not made yet is the one that failed.
   const step = samePrompt.find((candidate) => !named.has(candidate.label)) ?? samePrompt[0];
-  const rank = (label: string): number => steps.findIndex((candidate) => candidate.label === label);
-  const after =
-    step === undefined
-      ? -1
-      : turn.batchIds.findIndex((id) => {
-          const label = turn.batchLabels?.[id];
-          return label !== undefined && rank(label) > rank(step.label);
-        });
-  return {
-    batchIds:
-      after === -1
-        ? [...turn.batchIds, batchId]
-        : [...turn.batchIds.slice(0, after), batchId, ...turn.batchIds.slice(after)],
-    ...(step === undefined ? {} : { batchLabels: { ...turn.batchLabels, [batchId]: step.label } }),
+  const counts = {
     failed: Math.max(0, turn.failed - 1),
     ...(turn.status === 'failed' ? { status: 'done' as const } : {}),
+  };
+  if (step === undefined) return { batchIds: [...turn.batchIds, batchId], ...counts };
+  const at = steps.indexOf(step);
+  const placedAt = (index: number): string[] => [
+    ...turn.batchIds.slice(0, index),
+    batchId,
+    ...turn.batchIds.slice(index),
+  ];
+  // Requests kept from before batches were named made their pieces in the plan's order. When
+  // this was the only piece missing, each made one is the step in its place, so all are named.
+  if (turn.batchIds.length === steps.length - 1 && turn.batchIds.every((id) => !labels[id])) {
+    const batchIds = placedAt(at);
+    return {
+      batchIds,
+      batchLabels: Object.fromEntries(
+        batchIds.map((id, index) => [id, steps[index]?.label ?? step.label]),
+      ),
+      ...counts,
+    };
+  }
+  const rank = (label: string): number => steps.findIndex((candidate) => candidate.label === label);
+  const after = turn.batchIds.findIndex((id) => {
+    const label = labels[id];
+    return label !== undefined && rank(label) > at;
+  });
+  return {
+    batchIds: after === -1 ? [...turn.batchIds, batchId] : placedAt(after),
+    batchLabels: { ...labels, [batchId]: step.label },
+    ...counts,
   };
 }
 

@@ -362,6 +362,47 @@ describe('a set whose pictures are changed after it was made, as on the generate
     ]);
   });
 
+  it('puts a retried piece where the plan has it for a request kept from before pieces were named', () => {
+    const steps = [
+      { label: '主海报', settings: settings('主海报提示词', '3:4') },
+      { label: '方图', settings: settings('方图提示词', '1:1') },
+      { label: '竖版', settings: settings('竖版提示词', '9:16') },
+    ];
+    const old = turn({
+      plan: { skillLabel: '活动海报', steps },
+      started: 3,
+      failed: 1,
+      batchIds: ['batch-1', 'batch-3'],
+    });
+    delete old.batchLabels;
+    addAgentTurn(SESSION, old);
+    const failed: FeedItem = { ...item('pending-failed', [], '方图提示词', '1:1'), error: '超时' };
+
+    replaceAgentBatch(SESSION, failed, 'batch-2');
+    // The server rewrote the prompts, so nothing but the plan's order can name the pieces.
+    const [set] = agentSets(
+      turns(),
+      [
+        item('batch-1', [entry('a.png')], '主海报提示词（服务端改写过）', '3:4'),
+        item('batch-3', [entry('c.png')], '竖版提示词（服务端改写过）', '9:16'),
+        item('batch-2', [entry('b.png')], '方图提示词（服务端改写过）', '1:1'),
+      ],
+      NOW,
+    );
+
+    expect(turns()[0]).toMatchObject({
+      batchIds: ['batch-1', 'batch-2', 'batch-3'],
+      // Named from now on, so nothing depends on the plan's order any more.
+      batchLabels: { 'batch-1': '主海报', 'batch-2': '方图', 'batch-3': '竖版' },
+      failed: 0,
+    });
+    expect(set?.finals.map(({ key, label }) => [key, label])).toEqual([
+      ['a.png', '主海报'],
+      ['b.png', '方图'],
+      ['c.png', '竖版'],
+    ]);
+  });
+
   it('counts a request whose pieces all failed as done once one is made on retry', () => {
     addAgentTurn(SESSION, turn({ status: 'failed', batchIds: [], batchLabels: {}, failed: 2 }));
     const failed: FeedItem = { ...item('pending-failed', [], '方图提示词', '1:1'), error: '失败' };

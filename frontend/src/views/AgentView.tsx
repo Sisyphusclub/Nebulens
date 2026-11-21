@@ -430,7 +430,15 @@ export function AgentView() {
     return created.id;
   };
 
-  const startTurn = async (text: string, extraFiles: readonly File[] = []): Promise<void> => {
+  /**
+   * Sends a request. A skill named in it runs with `choices`, given when it was picked on
+   * another page; otherwise with the choices picked in the composer.
+   */
+  const startTurn = async (
+    text: string,
+    extraFiles: readonly File[] = [],
+    choices?: Record<string, string>,
+  ): Promise<void> => {
     const trimmed = text.trim();
     const skill = skillInPrompt(trimmed);
     const brief = (skill === undefined ? trimmed : withoutSkills(trimmed)).trim();
@@ -493,7 +501,7 @@ export function AgentView() {
       size: file.size,
       file,
     }));
-    if (skill !== undefined) await composerSkills.runSkill(skill, brief, attachments);
+    if (skill !== undefined) await composerSkills.runSkill(skill, brief, attachments, choices);
     else await composerSkills.runAgent(brief, attachments);
   };
   const startTurnRef = useRef(startTurn);
@@ -507,7 +515,15 @@ export function AgentView() {
     if (request === null) return;
     requestHandled.current = true;
     void navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
-    void startTurnRef.current(request.brief, request.files);
+    // A skill picked there goes in front of the brief, as if picked here, so the request
+    // names it and sending it again finds it.
+    const skill = request.skill === undefined ? undefined : findLandingSkill(request.skill.id);
+    const text = skill === undefined ? request.brief : `/${skill.label} ${request.brief}`;
+    void startTurnRef.current(
+      text,
+      request.files,
+      skill === undefined ? undefined : request.skill?.choices,
+    );
   }, [authLoading, location.pathname, location.search, location.state, navigate]);
 
   const stop = (): void => {

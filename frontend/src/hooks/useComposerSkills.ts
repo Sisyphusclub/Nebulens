@@ -114,6 +114,14 @@ export function useComposerSkills({
   const setSkillChoice = (fieldId: string, value: string): void =>
     setSkillChoices((current) => ({ ...current, [fieldId]: value }));
 
+  /** Every skill's form, fetched the first time a run needs one and kept from then on. */
+  const loadForms = async (): Promise<SkillForm[]> => {
+    if (skillForms !== null) return skillForms;
+    const forms = await fetchSkillForms();
+    setSkillForms(forms);
+    return forms;
+  };
+
   /** Makes each planned image with the page's current choices, one by one. */
   const startPlan = async (
     plan: SkillPlan,
@@ -179,17 +187,17 @@ export function useComposerSkills({
     await startPlan(plan, plan.title, referenceFiles, referenceIds);
   };
 
-  /** Skill mode: runs the skill in the pill with the brief typed after it. */
+  /**
+   * Skill mode: runs the skill in the pill with the brief typed after it, and with the choices
+   * picked in the composer, unless the skill was picked elsewhere with its own. The skill's
+   * form is read when it is needed, so a run never waits on the pill having loaded it.
+   */
   const runSkill = async (
     skill: LandingSkill,
     brief: string,
     attachments: readonly AgentChatAttachment[],
+    choices: Record<string, string> = skillChoices,
   ): Promise<void> => {
-    const form = skillForms?.find((candidate) => candidate.id === skill.id);
-    if (form === undefined) {
-      fail(skillFormsError ?? '技能还在加载，请稍后再试。');
-      return;
-    }
     if (!isAuthenticated) {
       // The composer keeps the pill and the brief, so sending again after signing in works.
       openAuthModal();
@@ -197,18 +205,24 @@ export function useComposerSkills({
     }
     // A skill is written for one image, its own; the rest stay out of it.
     const referenceFiles = attachedFiles(attachments).slice(0, 1);
-    if (form.reference === 'required' && referenceFiles.length === 0) {
-      fail(`请先上传${form.referenceLabel ?? '参考图'}。`);
-      return;
-    }
-    const required = form.fields.find((field) => field.required && field.kind !== 'choice');
-    if (required !== undefined && brief.length === 0) {
-      fail(`请在描述里写上${required.label}。`);
-      return;
-    }
     setPlanning(true);
     try {
-      await planAndStart(skill, form, brief, referenceFiles, skillChoices);
+      const forms = await loadForms();
+      const form = forms.find((candidate) => candidate.id === skill.id);
+      if (form === undefined) {
+        fail(`技能「${skill.label}」暂时不可用，请稍后再试。`);
+        return;
+      }
+      if (form.reference === 'required' && referenceFiles.length === 0) {
+        fail(`请先上传${form.referenceLabel ?? '参考图'}。`);
+        return;
+      }
+      const required = form.fields.find((field) => field.required && field.kind !== 'choice');
+      if (required !== undefined && brief.length === 0) {
+        fail(`请在描述里写上${required.label}。`);
+        return;
+      }
+      await planAndStart(skill, form, brief, referenceFiles, choices);
     } catch (err) {
       fail(err instanceof Error ? err.message : '技能启动失败，请稍后重试。');
     } finally {
@@ -241,8 +255,7 @@ export function useComposerSkills({
         referenceFiles.length > 0,
       );
       const skill = skillId === null ? undefined : findLandingSkill(skillId);
-      const forms = skill === undefined ? null : (skillForms ?? (await fetchSkillForms()));
-      if (forms !== null && skillForms === null) setSkillForms(forms);
+      const forms = skill === undefined ? null : await loadForms();
       const form = skill === undefined ? undefined : forms?.find((item) => item.id === skill.id);
       const chosen = skill !== undefined && form !== undefined ? skill : undefined;
       onAgentProgress?.({

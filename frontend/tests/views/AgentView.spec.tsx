@@ -118,6 +118,42 @@ const PLAN = {
   ],
 };
 
+const ECOMMERCE_FORM = {
+  id: 'ecommerce',
+  label: '电商主图',
+  description: '填商品和卖点，一次出主图、场景图和卖点图',
+  reference: 'optional',
+  referenceLabel: '商品图',
+  fields: [
+    { id: 'product', label: '商品名称', kind: 'text', required: true, maxLength: 30 },
+    {
+      id: 'style',
+      label: '风格',
+      kind: 'choice',
+      options: ['简约白底', '节日促销'],
+      defaultValue: '简约白底',
+    },
+  ],
+  outputs: [
+    { id: 'main', label: '主图' },
+    { id: 'points', label: '卖点图' },
+  ],
+};
+
+/** A skill that needs only a picture: what it is told is optional. */
+const RESTYLE_FORM = {
+  id: 'restyle',
+  label: '风格重绘',
+  description: '上传一张图，构图不变，一次出水彩、动漫、油画三种画风',
+  reference: 'required',
+  referenceLabel: '要重绘的图片',
+  fields: [{ id: 'extra', label: '补充要求', kind: 'text', maxLength: 40 }],
+  outputs: [
+    { id: 'watercolor', label: '水彩' },
+    { id: 'anime', label: '日系动漫' },
+  ],
+};
+
 function Probe() {
   const location = useLocation();
   return (
@@ -130,7 +166,7 @@ function Probe() {
 type Entry = string | { pathname: string; search?: string; state?: unknown };
 
 function renderAgent(entry: Entry = '/agent') {
-  return render(
+  const tree = () => (
     <MemoryRouter initialEntries={[entry]}>
       <ToastProvider>
         <Probe />
@@ -138,8 +174,11 @@ function renderAgent(entry: Entry = '/agent') {
           <Route path="/agent" element={<AgentView />} />
         </Routes>
       </ToastProvider>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+  const view = render(tree());
+  // Rendered again in place, the page reads what the mocked hooks hold now, such as history.
+  return { ...view, refresh: () => view.rerender(tree()) };
 }
 
 async function send(user: ReturnType<typeof userEvent.setup>, text: string) {
@@ -147,7 +186,12 @@ async function send(user: ReturnType<typeof userEvent.setup>, text: string) {
   await user.click(screen.getByRole('button', { name: '发送给 Agent' }));
 }
 
-function historyBatch(batchId: string, id: string, prompt: string) {
+function historyBatch(
+  batchId: string,
+  id: string,
+  prompt: string,
+  record: Record<string, unknown> = {},
+) {
   const settings = {
     prompt,
     model: 'gpt-image-2',
@@ -178,6 +222,7 @@ function historyBatch(batchId: string, id: string, prompt: string) {
           resolution: 'standard',
           isPublic: false,
           isFavorite: false,
+          ...record,
         },
         imageUrl: `/api/outputs/${id}`,
       },
@@ -515,6 +560,78 @@ it('plans, prices and makes a request from another page with the settings it was
   );
 });
 
+it('plans a skill picked on another page with the options chosen there, and asks first', async () => {
+  const user = userEvent.setup();
+  skills.fetchSkillForms.mockResolvedValue([ECOMMERCE_FORM]);
+  skills.planSkill.mockResolvedValue({
+    title: '电商主图 · 山川绿茶',
+    outputs: [
+      { id: 'main', label: '主图', aspect: '1:1', prompt: '山川绿茶主图，右下角写着“¥199”' },
+      { id: 'points', label: '卖点图', aspect: '3:4', prompt: '山川绿茶卖点图，列出“高山云雾”' },
+    ],
+  });
+  renderAgent({
+    pathname: '/agent',
+    state: agentRequestState('山川绿茶，高山云雾', [], undefined, {
+      id: 'ecommerce',
+      choices: { style: '节日促销' },
+    }),
+  });
+
+  const plan = await screen.findByRole('region', { name: '待确认的方案' });
+  expect(skills.planSkill).toHaveBeenCalledWith('ecommerce', {
+    brief: '山川绿茶，高山云雾',
+    values: { style: '节日促销' },
+    hasReference: false,
+  });
+  // The skill was picked already; nothing asks the server which one fits.
+  expect(skills.selectSkillForBrief).not.toHaveBeenCalled();
+  // The request reads as if the skill had been picked here, so sending it again finds it.
+  expect(screen.getByText('/电商主图 山川绿茶，高山云雾')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: '山川绿茶，高山云雾' })).toBeInTheDocument();
+  expect(screen.getByRole('list', { name: 'Agent 的步骤' })).toHaveTextContent(
+    '使用技能「电商主图」',
+  );
+  expect(plan).toHaveTextContent('2 张 · 预计 2 积分');
+  expect(generation.generate).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(screen.getByLabelText('当前路由')).toHaveAttribute('data-state', 'none'),
+  );
+
+  await user.click(within(plan).getByRole('button', { name: '开始生成' }));
+
+  await waitFor(() => expect(generation.generate).toHaveBeenCalledTimes(2));
+});
+
+it('starts a picture-only skill handed over with no words', async () => {
+  skills.fetchSkillForms.mockResolvedValue([RESTYLE_FORM]);
+  skills.planSkill.mockResolvedValue({
+    title: '风格重绘',
+    outputs: [
+      { id: 'watercolor', label: '水彩', aspect: 'auto', prompt: '保留构图，改成水彩画风' },
+      { id: 'anime', label: '日系动漫', aspect: 'auto', prompt: '保留构图，改成日系动漫画风' },
+    ],
+  });
+  const photo = new File(['photo'], 'photo.png', { type: 'image/png' });
+  renderAgent({
+    pathname: '/agent',
+    state: agentRequestState('', [photo], undefined, { id: 'restyle', choices: {} }),
+  });
+
+  expect(await screen.findByRole('region', { name: '待确认的方案' })).toBeInTheDocument();
+  expect(images.uploadReferenceImages).toHaveBeenCalledWith([photo]);
+  expect(skills.planSkill).toHaveBeenCalledWith('restyle', {
+    brief: '',
+    values: {},
+    hasReference: true,
+  });
+  expect(screen.getByRole('list', { name: 'Agent 的步骤' })).toHaveTextContent(
+    '使用技能「风格重绘」',
+  );
+  // With no words the project is named as the canvas names such a request typed on it.
+  expect(screen.getByRole('heading', { name: '/风格重绘' })).toBeInTheDocument();
+});
+
 it('stops a request while it is being planned, and nothing comes of the plan', async () => {
   const user = userEvent.setup();
   let resolvePlan!: (plan: typeof PLAN) => void;
@@ -782,4 +899,36 @@ it('frames the card of a piece that failed with the set it was planned for', asy
   const failed = document.querySelector<HTMLElement>('.agent-node--error');
   expect(failed).not.toBeNull();
   expect(failed).toHaveAttribute('data-selected', 'true');
+});
+
+it('redraws a picture whose text came out wrong, by itself, and says so under the request', async () => {
+  const user = userEvent.setup();
+  skills.planFreely.mockResolvedValueOnce({
+    title: '茶叶海报',
+    outputs: [{ id: 'image-1', label: '主视觉', aspect: '1:1', prompt: '茶叶海报，写着“¥199”' }],
+  });
+  const view = renderAgent();
+  await send(user, '做一张茶叶海报，写上 ¥199');
+  const plan = await screen.findByRole('region', { name: '待确认的方案' });
+  await user.click(within(plan).getByRole('button', { name: '开始生成' }));
+  expect(await screen.findByText('生成了 1 张图')).toBeInTheDocument();
+
+  // History comes back with the vision model's reading: the price is written wrong.
+  historyMocks.batches = [
+    historyBatch('agent-batch-1', 'agent-1.png', '茶叶海报，写着“¥199”', {
+      analysisStatus: 'done',
+      textCheck: { status: 'issues', segments: [{ text: '¥199', found: '¥169', ok: false }] },
+    }),
+  ];
+  view.refresh();
+
+  await waitFor(() => expect(generation.generate).toHaveBeenCalledTimes(2));
+  expect(images.fetchOutputBlob).toHaveBeenCalledWith('/api/outputs/agent-1.png');
+  expect((generation.generate.mock.calls[1]?.[0] as { prompt: string }).prompt).toContain(
+    '请只修改图中的文字',
+  );
+  expect(screen.getByText('「主视觉」的文字有误，正在自动重画。')).toBeInTheDocument();
+  expect(
+    await screen.findByRole('button', { name: /^画布图片：请只修改图中的文字.*（主视觉 · 重画/ }),
+  ).toBeInTheDocument();
 });

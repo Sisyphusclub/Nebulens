@@ -44,6 +44,50 @@ describe('a request handed to the Agent canvas from another page', () => {
     }
   });
 
+  it('carries a skill and the options picked for it', () => {
+    expect(
+      readAgentRequest(
+        agentRequestState('山川绿茶', [], undefined, {
+          id: 'ecommerce',
+          choices: { style: '节日促销' },
+        }),
+      ),
+    ).toEqual({
+      brief: '山川绿茶',
+      files: [],
+      skill: { id: 'ecommerce', choices: { style: '节日促销' } },
+    });
+  });
+
+  it('keeps a request with no words when a skill comes with it', () => {
+    // A skill such as 风格重绘 needs only the picture it redraws.
+    const photo = new File(['photo'], 'photo.png', { type: 'image/png' });
+
+    expect(
+      readAgentRequest(agentRequestState('', [photo], undefined, { id: 'restyle', choices: {} })),
+    ).toEqual({ brief: '', files: [photo], skill: { id: 'restyle', choices: {} } });
+  });
+
+  it('drops a malformed skill and keeps the request', () => {
+    const withSkill = (brief: string, skill: unknown) => ({
+      agentRequest: { brief, files: [], skill },
+    });
+
+    for (const skill of [{ id: 3 }, { id: '' }, 'ecommerce', null]) {
+      expect(readAgentRequest(withSkill('晨雾', skill))).toEqual({ brief: '晨雾', files: [] });
+      // With no skill it can read, a request with no words is no request.
+      expect(readAgentRequest(withSkill('', skill))).toBeNull();
+    }
+    expect(
+      readAgentRequest(withSkill('晨雾', { id: 'ecommerce', choices: { style: 1, mood: '晴' } })),
+    ).toEqual({ brief: '晨雾', files: [], skill: { id: 'ecommerce', choices: { mood: '晴' } } });
+    expect(readAgentRequest(withSkill('晨雾', { id: 'restyle' }))).toEqual({
+      brief: '晨雾',
+      files: [],
+      skill: { id: 'restyle', choices: {} },
+    });
+  });
+
   it('ignores anything that is not a request', () => {
     expect(readAgentRequest(null)).toBeNull();
     expect(readAgentRequest({ agentRequest: { brief: '   ', files: [] } })).toBeNull();

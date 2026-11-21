@@ -100,7 +100,7 @@ import {
   AGENT_CONVERSATIONS_STORAGE_KEY,
   resetAgentConversationsForTests,
 } from '@/hooks/useAgentConversation';
-import { markBoardSpread, replaceCanvasLayout } from '@/hooks/useCanvasLayout';
+import { getCanvasLayout, markBoardSpread, replaceCanvasLayout } from '@/hooks/useCanvasLayout';
 import {
   attachGenerationBatch,
   createGenerationSession,
@@ -1265,6 +1265,10 @@ it('draws a failed piece retried on the canvas where its card was, as part of it
   const made = await screen.findByRole('button', { name: new RegExp(`^画布图片：${square}`) });
   expect([made.style.left, made.style.top]).toEqual(['344px', '0px']);
   expect(await screen.findByText('生成了 2 张图')).toBeInTheDocument();
+  // Neither the card's place nor the placeholder's is left behind on the board.
+  await waitFor(() =>
+    expect(Object.keys(getCanvasLayout(session.id)).sort()).toEqual(['agent-1.png', 'poster.png']),
+  );
 });
 
 it('frames the card of a piece that failed with the set it was planned for', async () => {

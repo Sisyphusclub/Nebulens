@@ -68,7 +68,11 @@ function wrapper({ children }: { children: ReactNode }) {
   return <MemoryRouter>{children}</MemoryRouter>;
 }
 
-function setup(session: GenerationSession, userId: string | null = 'user-a') {
+function setup(
+  session: GenerationSession,
+  userId: string | null = 'user-a',
+  { drawsCanvas = false }: { drawsCanvas?: boolean } = {},
+) {
   const generate = vi.fn<(options: unknown) => Promise<GeneratedBatchResult>>();
   const notify = vi.fn();
   const removeHistoryBatch = vi.fn<(batchId: string) => Promise<void>>().mockResolvedValue();
@@ -99,6 +103,7 @@ function setup(session: GenerationSession, userId: string | null = 'user-a') {
         onSessionCreated: vi.fn(),
         onItemReplaced,
         onComposerSubmitted,
+        drawsCanvas,
       });
       feedSnapshots.push(feed.feed.map((item) => item.id));
       return feed;
@@ -373,7 +378,8 @@ describe('useGenerationFeed', () => {
       });
     });
 
-    it('takes the old batch’s place on the canvas, while it is made and once it is', async () => {
+    it('hands the old batch’s place on the canvas to the new one, leaving none behind', async () => {
+      // Made on the generate page, with the canvas closed.
       const session = createGenerationSession('会话');
       attachGenerationBatch(session.id, saved.id, settings.prompt);
       replaceCanvasLayout(session.id, { 'batch-old.png': { x: 100, y: 200 } });
@@ -386,14 +392,45 @@ describe('useGenerationFeed', () => {
       act(() => {
         pending = hook.current.performGeneration(settings, [], false, saved);
       });
-      const placeholder = hook.current.feed.find((item) => item.id.startsWith('pending-'));
-      expect(getCanvasLayout(session.id)[`${placeholder?.id}#0`]).toEqual({ x: 100, y: 200 });
+      // No board draws the placeholder, so it is given no place.
+      expect(getCanvasLayout(session.id)).toEqual({ 'batch-old.png': { x: 100, y: 200 } });
       await act(async () => {
         resolve(result('batch-new'));
         await pending;
       });
 
-      expect(getCanvasLayout(session.id)['batch-new.png']).toEqual({ x: 100, y: 200 });
+      expect(getCanvasLayout(session.id)).toEqual({ 'batch-new.png': { x: 100, y: 200 } });
+    });
+
+    it('draws the placeholder where the old batch was, on the canvas, and lets the old place go', async () => {
+      const session = createGenerationSession('会话');
+      const failed: FeedItem = {
+        id: 'pending-failed',
+        createdAt: '2026-07-29T08:00:00.000Z',
+        entries: [],
+        settings,
+        error: '上游失败',
+      };
+      attachGenerationBatch(session.id, failed.id, settings.prompt);
+      replaceCanvasLayout(session.id, { 'pending-failed#0': { x: 30, y: 40 } });
+      const { result: hook, generate } = setup(session, 'user-a', { drawsCanvas: true });
+      act(() => hook.current.setFeed([failed]));
+      let resolve!: (value: GeneratedBatchResult) => void;
+      generate.mockReturnValue(new Promise((done) => (resolve = done)));
+
+      let pending!: Promise<string | undefined>;
+      act(() => {
+        pending = hook.current.performGeneration(settings, [], false, failed);
+      });
+      const placeholder = `${hook.current.feed.find((item) => item.id.startsWith('pending-'))?.id}#0`;
+      expect(getCanvasLayout(session.id)[placeholder]).toEqual({ x: 30, y: 40 });
+      await act(async () => {
+        resolve(result('batch-ok'));
+        await pending;
+      });
+
+      // The board moves the placeholder's place to the picture as it comes in.
+      expect(getCanvasLayout(session.id)).toEqual({ [placeholder]: { x: 30, y: 40 } });
     });
 
     it('takes a failure card’s place on the canvas once a retry makes it', async () => {
@@ -413,7 +450,7 @@ describe('useGenerationFeed', () => {
 
       await act(() => hook.current.performGeneration(settings, [], false, failed));
 
-      expect(getCanvasLayout(session.id)['batch-ok.png']).toEqual({ x: 30, y: 40 });
+      expect(getCanvasLayout(session.id)).toEqual({ 'batch-ok.png': { x: 30, y: 40 } });
     });
 
     it('leaves the place to the old batch while the old batch is still there', async () => {
@@ -429,8 +466,7 @@ describe('useGenerationFeed', () => {
 
       // The two would lie on top of each other until the old one is deleted by hand.
       expect(notify).toHaveBeenCalledWith('新结果已生成，但旧记录暂未清理，请稍后删除。', 'error');
-      expect(getCanvasLayout(session.id)).not.toHaveProperty('batch-new.png');
-      expect(getCanvasLayout(session.id)['batch-old.png']).toEqual({ x: 100, y: 200 });
+      expect(getCanvasLayout(session.id)).toEqual({ 'batch-old.png': { x: 100, y: 200 } });
     });
 
     it('leaves the set as it was when the batch could not be made again', async () => {

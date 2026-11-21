@@ -188,6 +188,7 @@ export function AgentView() {
     refreshQuota,
     notify,
     basePath: '/agent',
+    drawsCanvas: true,
     onSessionCreated: () => undefined,
     onItemReplaced: () => undefined,
     onComposerSubmitted: () => undefined,

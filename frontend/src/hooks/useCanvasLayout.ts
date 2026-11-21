@@ -98,10 +98,14 @@ export function replaceCanvasLayout(sessionId: string, positions: Positions | nu
 /**
  * Gives pictures made in place of others the places those had on a session's board, from each
  * key to the one taking it over, so a batch made again, on the canvas or on the generate page,
- * is drawn where the batch it replaces was. One that has a place already keeps it, and an open
- * board takes the new places up at once.
+ * is drawn where the batch it replaces was. One that has a place already keeps it. The `gone`
+ * keys, of what is no longer there, lose theirs. An open board takes it all up at once.
  */
-export function passCanvasPlaces(sessionId: string, heirs: Readonly<Record<string, string>>): void {
+export function passCanvasPlaces(
+  sessionId: string,
+  heirs: Readonly<Record<string, string>>,
+  gone: readonly string[] = [],
+): void {
   const positions = getCanvasLayout(sessionId);
   let next: Record<string, Point> | null = null;
   for (const [key, heir] of Object.entries(heirs)) {
@@ -109,6 +113,11 @@ export function passCanvasPlaces(sessionId: string, heirs: Readonly<Record<strin
     if (point === undefined || positions[heir] !== undefined) continue;
     next ??= { ...positions };
     next[heir] = point;
+  }
+  for (const key of gone) {
+    if (positions[key] === undefined) continue;
+    next ??= { ...positions };
+    delete next[key];
   }
   if (next === null) return;
   saveLayout(sessionId, next);

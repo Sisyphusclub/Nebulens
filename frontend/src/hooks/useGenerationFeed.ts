@@ -68,6 +68,11 @@ interface UseGenerationFeedOptions {
   onComposerSubmitted: (prompt: string) => void;
   /** The page a session created on the fly opens on. */
   basePath?: string;
+  /**
+   * The feed is drawn on the Agent's canvas, which gives a picture its placeholder's place as
+   * it comes in; a replacement's placeholder is drawn where the batch it replaces was.
+   */
+  drawsCanvas?: boolean;
 }
 
 /**
@@ -90,6 +95,7 @@ export function useGenerationFeed({
   onItemReplaced,
   onComposerSubmitted,
   basePath = '/generate',
+  drawsCanvas = false,
 }: UseGenerationFeedOptions) {
   const navigate = useNavigate();
   const [feed, setFeed] = useState<FeedItem[]>([]);
@@ -235,13 +241,15 @@ export function useGenerationFeed({
       }
       // On the Agent's canvas the replacement is drawn where the batch it replaces was. Given
       // before the feed changes, so the board never draws the placeholder anywhere else.
-      passCanvasPlaces(
-        generationSessionId,
-        heirsOf(
-          replaceItem,
-          boardSlots([pendingItem]).map((slot) => slot.key),
-        ),
-      );
+      if (drawsCanvas) {
+        passCanvasPlaces(
+          generationSessionId,
+          heirsOf(
+            replaceItem,
+            boardSlots([pendingItem]).map((slot) => slot.key),
+          ),
+        );
+      }
       pendingScrollId.current = pendingId;
       setFeed((current) => [...current.filter((item) => item.id !== replaceItem.id), pendingItem]);
       onItemReplaced(replaceItem);
@@ -335,15 +343,19 @@ export function useGenerationFeed({
       // Once deleted the old batch is gone from history; if deletion failed it reappears
       // so the user can remove it, as the notice below asks.
       if (replaceItem) setReplacing(replaceItem.id, false);
-      // The pictures take over their placeholder's places, for a canvas that was not open to
-      // see them made. Not while the old batch is still there, or they would cover it.
+      // Once the old batch is gone, its places on the Agent's canvas go too. An open board
+      // gives the pictures their placeholder's places itself; for one that was not open to see
+      // them made, they take the old batch's. Not while it is still there, or they would cover it.
       if (replaceItem && !replacementCleanupFailed) {
         passCanvasPlaces(
           generationSessionId,
-          heirsOf(
-            pendingItem,
-            result.entries.map((entry) => entry.record.id),
-          ),
+          drawsCanvas
+            ? {}
+            : heirsOf(
+                replaceItem,
+                result.entries.map((entry) => entry.record.id),
+              ),
+          boardSlots([replaceItem]).map((slot) => slot.key),
         );
       }
       if (fromComposer) onComposerSubmitted(settings.prompt);

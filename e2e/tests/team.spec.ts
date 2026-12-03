@@ -31,10 +31,11 @@ test('checks quoted text after generation, fixes it, and shows the work to every
   await expect(dialog).toContainText('所有人可见');
   await page.keyboard.press('Escape');
 
-  // Describing a similar need on the homepage recommends that work.
+  // Describing a similar need on the homepage recommends that work, behind the AI strip's chip.
   await page.goto('/');
   await page.getByRole('textbox', { name: '首页创作提示词' }).click();
   await page.keyboard.type('海报标题写错字检查');
+  await page.getByRole('button', { name: /^有 \d+ 个相似作品$/ }).click();
   const recommendations = page.getByRole('region', { name: '大家做过的相似作品' });
   await expect(recommendations).toContainText('同为海报');
   await recommendations.getByRole('button', { name: '用这个提示词' }).first().click();
